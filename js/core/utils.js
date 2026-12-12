@@ -82,6 +82,7 @@
   function parseAmount(input) {
     if (typeof input === 'number') return input;
     if (input === null || input === undefined) return NaN;
+    if (isExpression(input) && !/^\s*[−-]/.test(String(input))) { const v = evalExpression(input); return v > 0 ? v : NaN; }
     let s = String(input).trim().toLowerCase().replace(/\s|\$|us|cop|usd|eur|€/g, '');
     if (!s) return NaN;
     let mult = 1;
@@ -100,6 +101,72 @@
     }
     const n = parseFloat(s) * mult;
     return Number.isFinite(n) ? round2(n) : NaN;
+  }
+
+  /** Redondea a los decimales de la moneda (COP: enteros; USD/EUR: 2). */
+  function roundToCurrency(v, currency) {
+    const d = (CURRENCIES[currency] || CURRENCIES[baseCurrency]).decimals;
+    const f = Math.pow(10, d);
+    return Math.round((num(v) + Number.EPSILON) * f) / f;
+  }
+  /** ¿El texto es una operación (25.000+12.000, 3x15.000, 100.000-10%…) y no un número simple? */
+  function isExpression(input) {
+    const s = String(input || '').trim().replace(/^[−-]/, '');
+    return /[+\-−*/x×÷()%]/i.test(s.replace(/^\$\s*/, ''));
+  }
+  /**
+   * Evalúa una operación aritmética sin eval(): + − × ÷ ( ) y %.
+   * Números en formato es-CO (1.250.000,50) o con k/mm. "a + b%" suma el b % de a (como una calculadora).
+   * Devuelve NaN si la expresión no es válida o divide entre cero.
+   */
+  function evalExpression(input) {
+    const src = String(input === null || input === undefined ? '' : input).toLowerCase().replace(/\$|cop|\s/g, '').replace(/[×x*]/g, '*').replace(/[÷/]/g, '/').replace(/−/g, '-');
+    if (!src) return NaN;
+    let i = 0;
+    const peek = () => src[i];
+    function number() {
+      const m = src.slice(i).match(/^(\d[\d.,]*)(k|mm)?/);
+      if (!m) throw 0;
+      i += m[0].length;
+      const v = parseAmount(m[1] + (m[2] || ''));
+      if (!Number.isFinite(v)) throw 0;
+      return v;
+    }
+    function factor() {
+      if (peek() === '-') { i++; return -factor(); }
+      if (peek() === '+') { i++; return factor(); }
+      let v;
+      if (peek() === '(') { i++; v = expr(); if (peek() !== ')') throw 0; i++; }
+      else v = number();
+      if (peek() === '%') { i++; v = { pct: v }; }
+      return v;
+    }
+    const val = x => typeof x === 'object' ? x.pct / 100 : x;
+    function term() {
+      let v = val(factor());
+      while (peek() === '*' || peek() === '/') {
+        const op = src[i++], r = val(factor());
+        if (op === '/') { if (r === 0) throw 0; v /= r; } else v *= r;
+      }
+      return v;
+    }
+    function expr() {
+      let v = term();
+      while (peek() === '+' || peek() === '-') {
+        const op = src[i++];
+        const save = i;
+        let r = factor();
+        if (typeof r === 'object' && peek() !== '*' && peek() !== '/') r = v * r.pct / 100;   // a ± b%
+        else { i = save; r = term(); }
+        v = op === '+' ? v + r : v - r;
+      }
+      return v;
+    }
+    try {
+      const v = expr();
+      if (i !== src.length || !Number.isFinite(v)) return NaN;
+      return round2(v);
+    } catch (_) { return NaN; }
   }
 
   /** Formatea mientras se escribe (agrupa miles, respeta decimales con coma). */
@@ -248,7 +315,7 @@
   }
 
   F.utils = {
-    num, round2, sum, safeDiv, pctChange, clamp, avg,
+    num, round2, sum, safeDiv, pctChange, clamp, avg, evalExpression, isExpression, roundToCurrency,
     CURRENCIES, setBaseCurrency, getBaseCurrency, money, parseAmount, formatAmountInput, pct, signedPct, plainNumber,
     MONTHS, MONTHS_SHORT, WEEKDAYS_SHORT, setNow, now, toISO, today, parseISO, isValidDate, normalizeDate,
     addDays, addMonths, monthKey, monthStart, monthEnd, daysInMonth, addMonthKey, currentMonthKey, monthRange,

@@ -16,7 +16,7 @@
     list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
     plus: 'M12 5v14M5 12h14',
     chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
-    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    more: 'M4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M16.8 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0',
     wallet: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2zM16 14.5h.01',
     target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01',
     trending: 'M3 17l6-6 4 4 8-8M15 7h6v6',
@@ -53,7 +53,10 @@
     lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
     clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
     receipt: 'M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6',
-    projection: 'M3 20h18M5 16l4-5 4 3 6-8M19 6v4M19 6h-4'
+    projection: 'M3 20h18M5 16l4-5 4 3 6-8M19 6v4M19 6h-4',
+    sms: 'M4 5h16v11H9l-5 4zM8 9.5h8M8 12.5h5',
+    bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',
+    calc: 'M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM8 6h8v3H8zM8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01'
   };
   function icon(name, cls) {
     const d = P[name] || P.info;
@@ -79,8 +82,8 @@
     opts = opts || {};
     if (pctValue === null || pctValue === undefined || !Number.isFinite(pctValue)) return '<span class="delta flat">—</span>';
     const dir = Math.abs(pctValue) < 0.5 ? 'flat' : pctValue > 0 ? 'up' : 'down';
-    const ic = dir === 'up' ? '↑' : dir === 'down' ? '↓' : '→';
-    return '<span class="delta ' + dir + (opts.invert ? ' inv' : '') + '" title="' + esc(opts.title || '') + '">' + ic + ' ' + U.pct(Math.abs(pctValue), opts.decimals === undefined ? 0 : opts.decimals) + '</span>';
+    const ic = icon(dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'right', 'tiny');
+    return '<span class="delta ' + dir + (opts.invert ? ' inv' : '') + '" title="' + esc(opts.title || '') + '">' + ic + U.pct(Math.abs(pctValue), opts.decimals === undefined ? 0 : opts.decimals) + '</span>';
   }
   function progress(pct, state) {
     const p = U.clamp(pct, 0, 100);
@@ -213,7 +216,24 @@
   function bindAmountInput(inp, currencyFn) {
     if (!inp || inp._bound) return;
     inp._bound = true;
+    const preview = inp.parentElement && inp.parentElement.querySelector('[data-amt-preview]');
+    const showPreview = () => {
+      if (!preview) return;
+      const isOp = U.isExpression(inp.value);
+      const v = isOp ? U.evalExpression(inp.value) : NaN;
+      preview.textContent = isOp ? (Number.isFinite(v) && v > 0 ? '= ' + U.money(v, { currency: currencyFn ? currencyFn() : undefined }) : 'Operación incompleta') : '';
+      preview.classList.toggle('bad', isOp && !(Number.isFinite(v) && v > 0));
+    };
+    const resolve = () => {
+      if (!U.isExpression(inp.value)) return;
+      const v = U.evalExpression(inp.value);
+      if (Number.isFinite(v) && v > 0) { inp.value = amountValue(U.roundToCurrency(v, currencyFn ? currencyFn() : undefined)); showPreview(); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
+    inp.addEventListener('blur', resolve);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter' && U.isExpression(inp.value)) { e.preventDefault(); resolve(); } });
     inp.addEventListener('input', () => {
+      if (U.isExpression(inp.value)) { showPreview(); return; }   // operación en curso: no reformatear
+      showPreview();
       const pos = inp.selectionStart, before = inp.value.length;
       const raw = inp.value.toLowerCase().includes('k') ? inp.value : inp.value;
       if (/k$/i.test(raw.trim())) return; // permite "25k" sin formatear

@@ -107,9 +107,45 @@
       '<div class="bar-track"><span style="width:' + U.clamp(pct, 0, 100).toFixed(1) + '%;' + (color ? 'background:' + esc(color) : '') + '"></span></div></div>';
   }
 
+  /** Fila de acciones redondas (registrar en un toque). */
   function quickActions() {
-    const items = [['expense', 'Gasto'], ['income', 'Ingreso'], ['transfer', 'Transferencia'], ['saving', 'Ahorro'], ['investment', 'Inversión'], ['debt_payment', 'Deuda']];
-    return '<div class="quick">' + items.map(([k, l]) => '<button class="quick-btn t-' + S.TX_TYPES[k].color + '" data-add-tx="' + k + '">' + ui.icon('plus') + l + '</button>').join('') + '</div>';
+    const items = [['expense', 'Gasto', 'expense'], ['income', 'Ingreso', 'income'], ['transfer', 'Transferir', 'swap'], ['saving', 'Ahorro', 'coins']];
+    return '<nav class="actions" aria-label="Registrar">' +
+      items.map(([k, l, ic]) => '<button class="action t-' + S.TX_TYPES[k].color + '" data-add-tx="' + k + '"><span class="action-ico">' + ui.icon(ic) + '</span><span class="action-lbl">' + l + '</span></button>').join('') +
+      '<button class="action t-sms" data-act="paste-sms"><span class="action-ico">' + ui.icon('sms') + '</span><span class="action-lbl">Desde SMS</span></button></nav>';
+  }
+
+  /** Gastos e ingresos que más repites (últimos 90 días): se registran con un toque. */
+  function frequentItems(limit) {
+    const since = U.addDays(U.today(), -90);
+    const groups = new Map();
+    for (const t of St.all('transactions')) {
+      if (t.date < since || t.date > U.today() || (t.type !== 'expense' && t.type !== 'income') || !t.categoryId) continue;
+      const key = t.type + '|' + t.categoryId + '|' + U.normalizeText(t.description || t.subcategory || '');
+      const g = groups.get(key);
+      if (!g) groups.set(key, { count: 1, last: t });
+      else { g.count++; if (t.date > g.last.date) g.last = t; }
+    }
+    return [...groups.values()].filter(g => g.count >= 2).sort((a, b) => b.count - a.count || (a.last.date < b.last.date ? 1 : -1)).slice(0, limit || 6);
+  }
+  function frequentRow() {
+    const items = frequentItems(8);
+    if (!items.length) return '';
+    return '<section class="freq" aria-label="Frecuentes"><h2 class="sec-title">' + ui.icon('bolt') + 'Frecuentes</h2><div class="freq-row">' + items.map((g, i) => {
+      const t = g.last, c = St.get('categories', t.categoryId);
+      const label = t.description || t.subcategory || (c ? c.name : '');
+      return '<button class="freq-pill" data-freq="' + i + '"><i class="dot" style="background:' + esc((c && c.color) || '#888') + '"></i><span>' + esc(label) + '</span><small>' + esc(U.money(t.amount, { compact: t.amount >= 1e6 })) + '</small></button>';
+    }).join('') + '</div></section>';
+  }
+  /** Conecta los botones de Frecuentes de una vista ya pintada. */
+  function bindFrequent(root) {
+    const items = frequentItems(8);
+    root.querySelectorAll('[data-freq]').forEach(b => b.addEventListener('click', () => {
+      const g = items[Number(b.dataset.freq)];
+      if (!g) return;
+      const t = g.last;
+      F.txForm.open({ type: t.type, preset: { categoryId: t.categoryId, subcategory: t.subcategory || '', description: t.description || '', accountId: t.accountId, amount: t.amount, nature: t.nature || '', person: t.person || 'personal' } });
+    }));
   }
 
   function deltaLine(cur, prev, label, invert) {
@@ -124,5 +160,42 @@
         (r.pct ? (r[1] !== null && r[2] !== null && r[1] !== undefined && r[2] !== undefined ? U.plainNumber(r[1] - r[2], 1) + ' pp' : '—') : ui.delta(U.pctChange(r[1], r[2]), { invert: r.invert })) + '</td></tr>').join('') + '</tbody></table></div>';
   }
 
-  F.vh = { card, kpi, pageHead, monthPicker, yearPicker, txRow, txList, txSign, txTitle, barRow, quickActions, deltaLine, compareTable, TYPE_ICON };
+  // ------------- Lenguaje visual abierto: secciones sobre el fondo, sin tarjetas -------------
+  /** Sección abierta: título sobre el fondo y contenido debajo. */
+  function section(title, body, opts) {
+    opts = opts || {};
+    return '<section class="sec ' + (opts.cls || '') + '">' + (title ? '<header class="sec-head"><h2>' + esc(title) + '</h2>' + (opts.action || '') + '</header>' : '') +
+      (opts.sub ? '<p class="sec-sub">' + opts.sub + '</p>' : '') + body + '</section>';
+  }
+  /** Panel de cifras en una sola superficie con divisiones finas. items: [label, valueHTML, subHTML] */
+  function statPanel(items, cls) {
+    return '<div class="stats ' + (cls || '') + '">' + items.map(([l, v, s]) => '<div class="stat"><span class="stat-l">' + esc(l) + '</span><span class="stat-v">' + v + '</span>' + (s ? '<span class="stat-s">' + s + '</span>' : '') + '</div>').join('') + '</div>';
+  }
+  const TIP_ICON = { alert: 'alert', warn: 'alert', tip: 'bolt', good: 'check' };
+  /** Lista de recomendaciones del motor de análisis. */
+  function tipList(list, limit) {
+    if (!list.length) return '<p class="muted">Con un par de meses de movimientos aparecerán recomendaciones personalizadas.</p>';
+    return '<ul class="tips">' + list.slice(0, limit || list.length).map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.icon || TIP_ICON[t.level]) + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p>' +
+      (t.route ? '<a class="link" href="#/' + t.route + '">' + ({ gastos: 'Ver gastos', metas: 'Ir a metas', deudas: 'Ver deudas', ahorro: 'Ver ahorro', movimientos: 'Ver movimientos', recurrentes: 'Ver suscripciones', inversiones: 'Ver inversiones' }[t.route] || 'Ver') + '</a>' : '') + '</div></li>').join('') + '</ul>';
+  }
+  /** Bloque de salud financiera: medidor + componentes. */
+  function healthBlock(sc, compact) {
+    const parts = compact ? '' : '<ul class="score-parts">' + sc.parts.map(p => '<li><div class="sp-top"><span>' + esc(p.label) + '</span><b>' + esc(p.value) + '</b></div><div class="sp-bar"><span style="width:' + (p.points / p.max * 100).toFixed(0) + '%"></span></div><small>' + esc(p.hint) + ' · ' + p.points + '/' + p.max + ' pts</small></li>').join('') + '</ul>';
+    return '<div class="health' + (compact ? ' compact' : '') + '"><div class="health-g" data-gauge></div><div class="health-t"><strong class="health-level lv-' + (sc.total === null ? 'na' : sc.total >= 80 ? 'a' : sc.total >= 60 ? 'b' : sc.total >= 40 ? 'c' : 'd') + '">' + esc(sc.level || 'Sin datos suficientes') + '</strong>' +
+      '<span class="muted small">Basado en ' + esc(sc.basis) + '</span></div></div>' + parts;
+  }
+  /** Gráfica de ritmo de gasto acumulado del mes. */
+  function mountPace(el, mc, height) {
+    if (!el) return;
+    const n = mc.daysInMonth;
+    const labels = Array.from({ length: n }, (_, i) => 'Día ' + (i + 1));
+    const short = Array.from({ length: n }, (_, i) => String(i + 1));
+    const series = [{ name: mc.isCur ? 'Este mes' : U.monthLabel(mc.key), values: mc.series.cur, color: 'var(--expense)', area: true }];
+    if (mc.series.avg.length) series.push({ name: 'Tu promedio', values: mc.series.avg, color: 'var(--muted-line)', dashed: true });
+    if (mc.series.prev.length) series.push({ name: 'Mes anterior', values: mc.series.prev.slice(0, n), color: 'var(--saving)', dashed: true });
+    if (mc.isCur) series.push({ name: 'Proyección', values: mc.series.proj, color: 'var(--expense)', dashed: true });
+    F.charts.mount(el, { type: 'line', labels, shortLabels: short, series, height: height || 200, title: 'Gasto acumulado del mes' });
+  }
+
+  F.vh = { section, statPanel, tipList, healthBlock, mountPace, card, kpi, pageHead, monthPicker, yearPicker, txRow, txList, txSign, txTitle, barRow, quickActions, frequentRow, bindFrequent, deltaLine, compareTable, TYPE_ICON };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

@@ -75,7 +75,7 @@
     }
     const summary = '<div class="result-summary"><span><b>' + U.plainNumber(list.length) + '</b> movimiento' + (list.length === 1 ? '' : 's') + '</span>' +
       '<span>Ingresos ' + ui.amt(inc) + '</span><span>Gastos ' + ui.amt(exp) + '</span><span>Neto ' + ui.amt(inc - exp, { colored: true, sign: true }) + '</span>' +
-      (list.length ? '<button class="btn small ghost" data-export-filtered>' + ui.icon('download') + 'CSV</button>' : '') + '</div>' +
+      (list.length ? '<button class="icon-btn" data-export-filtered aria-label="Exportar a CSV" title="Exportar a CSV">' + ui.icon('download') + '</button>' : '') + '</div>' +
       (foreign ? '<p class="muted small">' + foreign + ' movimiento(s) en otra moneda no se suman a los totales.</p>' : '');
     const empty = St.all('transactions').length
       ? ui.emptyState('search', 'Ningún movimiento coincide', 'Prueba con otro término o quita algunos filtros.')
@@ -85,7 +85,7 @@
 
   function render(el, params) {
     state = filtersFromParams(params || {});
-    el.innerHTML = '<div class="page">' + vh.pageHead('Movimientos', 'Todo tu histórico, desde el primer registro.', '<button class="btn primary" data-add-tx="expense">' + ui.icon('plus') + 'Registrar</button>') +
+    el.innerHTML = '<div class="page">' + vh.pageHead('Movimientos', 'Todo tu histórico, desde el primer registro.', '<button class="btn primary desk-only" data-add-tx="expense">' + ui.icon('plus') + 'Registrar</button>') +
       '<div data-controls>' + controls(state) + '</div><div data-results>' + results(state) + '</div></div>';
     bind(el);
   }

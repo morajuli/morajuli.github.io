@@ -23,8 +23,12 @@
     const totalB = U.sum(budgets, x => x.b.amount), totalS = U.sum(budgets, x => x.spent);
     const state = pct => pct > 100 ? 'over' : pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : '';
     const label = pct => pct > 100 ? 'Superado' : pct >= 90 ? 'Casi al límite' : pct >= 75 ? 'Cerca del límite' : 'Dentro del límite';
-    const card = x => '<article class="bud-card ' + state(x.pct) + '"><header><h3><i class="dot" style="background:' + esc(x.c ? x.c.color : '#888') + '"></i>' + esc(x.c ? x.c.name : 'Categoría eliminada') + '</h3><span class="badge ' + state(x.pct) + '">' + label(x.pct) + '</span></header>' +
-      ui.progress(x.pct, state(x.pct)) +
+    // Si al ritmo actual el mes cerraría por encima del presupuesto, se avisa aunque aún no se haya superado
+    const pacePct = x => x.pace !== null && x.spent > 0 && x.b.amount ? x.pace / x.b.amount * 100 : 0;
+    const stateOf = x => state(x.pct) || (pacePct(x) > 100 ? 'warn' : '');
+    const labelOf = x => (!state(x.pct) && pacePct(x) > 100) ? 'Va a exceder' : label(x.pct);
+    const card = x => '<article class="bud-card ' + stateOf(x) + '"><header><h3><i class="dot" style="background:' + esc(x.c ? x.c.color : '#888') + '"></i>' + esc(x.c ? x.c.name : 'Categoría eliminada') + '</h3><span class="badge ' + stateOf(x) + '">' + labelOf(x) + '</span></header>' +
+      ui.progress(x.pct, stateOf(x)) +
       '<dl class="bud-nums"><div><dt>Presupuesto</dt><dd>' + ui.amt(x.b.amount) + '</dd></div><div><dt>Gastado</dt><dd>' + ui.amt(x.spent) + '</dd></div><div><dt>' + (x.available >= 0 ? 'Disponible' : 'Excedido') + '</dt><dd>' + ui.amt(Math.abs(x.available)) + '</dd></div><div><dt>Utilizado</dt><dd>' + U.pct(x.pct, 2) + '</dd></div></dl>' +
       (x.pace !== null && x.spent > 0 ? '<p class="muted small">Al ritmo actual el mes cerraría en ' + esc(U.money(x.pace)) + ' (' + U.pct(x.b.amount ? x.pace / x.b.amount * 100 : null, 0) + ' del presupuesto).</p>' : '') +
       '<div class="acc-actions"><a class="btn small ghost" href="#/movimientos?period=month&month=' + key + '&categoryId=' + esc(x.b.categoryId) + '">Ver gastos</a><button class="btn small ghost" data-edit-bud="' + esc(x.b.id) + '">' + ui.icon('edit') + 'Editar</button></div></article>';

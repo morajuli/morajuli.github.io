@@ -21,35 +21,86 @@
     const key = validMonth(p.m);
     const ma = A.monthAnalysis(St, key);
     const c = ma.cur;
-    const body = [];
-    body.push('<div class="kpis seven">' +
-      vh.kpi('Ingresos', ui.amt(c.income), ui.delta(ma.vsPrev.income.pct)) +
-      vh.kpi('Gastos', ui.amt(c.expense), ui.delta(ma.vsPrev.expense.pct, { invert: true })) +
-      vh.kpi('Balance (flujo neto)', ui.amt(c.net, { colored: true }), 'Ingresos − Gastos') +
-      vh.kpi('Ahorro', ui.amt(c.saving), ui.delta(ma.vsPrev.saving.pct)) +
-      vh.kpi('Inversión', ui.amt(c.investment), ui.delta(ma.vsPrev.investment.pct)) +
-      vh.kpi('Tasa de ahorro', U.pct(c.savingsRate, 1), 'Tasa de inversión ' + U.pct(c.investmentRate, 1)) +
-      vh.kpi('Patrimonio al cierre', c.netWorth === null ? '—' : ui.amt(c.netWorth), c.isCurrent ? 'a hoy' : '') + '</div>' +
-      '<p class="foot-note">Variaciones frente a ' + esc(ma.prevLabel) + '.' + (c.isCurrent ? ' Mes en curso: se compara contra los mismos días del mes anterior.' : '') + '</p>');
+    const head = analysisTabs('mes') + vh.pageHead('Análisis mensual', '', vh.monthPicker(key, 'mes'));
+    if (c.count === 0 && ma.prev.count === 0) { el.innerHTML = '<div class="page">' + head + noData() + '</div>'; return; }
+    const AD = F.advisor;
+    const mc = AD.monthClose(St, key);
+    const monthName = U.monthLabel(key).toLowerCase();
+
+    // 1. Cierre (proyectado o real), sobre el fondo
+    const pctDays = mc.isCur ? Math.round(mc.days / mc.daysInMonth * 100) : 100;
+    const close = '<section class="close">' +
+      '<span class="hero-label">' + (mc.isCur ? 'Cierre proyectado de ' + esc(monthName) : 'Resultado de ' + esc(monthName)) + '</span>' +
+      '<div class="close-value">' + ui.amt(mc.projNet, { colored: true, sign: true }) + '</div>' +
+      '<p class="close-eq">' + ui.amt(mc.projIncome) + ' <span>ingresos</span> − ' + ui.amt(mc.projExpense) + ' <span>gastos</span></p>' +
+      (mc.isCur ? '<div class="month-progress" aria-label="Avance del mes"><span style="width:' + pctDays + '%"></span></div><p class="muted small">Día ' + mc.days + ' de ' + mc.daysInMonth + ' · ' +
+        (mc.incomeEstimated ? 'incluye ' + esc(U.money(mc.incomeGap)) + ' de ingreso estimado con tu promedio (aún no registrado)' : 'con ingresos registrados y programados') + '</p>' : '') + '</section>';
+
+    // 2. Panel de cifras
+    const stats = vh.statPanel([
+      ['Ingresos', ui.amt(c.income), mc.isCur && mc.projIncome !== c.income ? 'proyectado ' + esc(U.money(mc.projIncome, { compact: true })) : ui.delta(ma.vsPrev.income.pct) + ' vs ' + esc(ma.prevLabel.split(' (')[0].toLowerCase())],
+      ['Gastos', ui.amt(c.expense), mc.isCur ? 'proyectado ' + esc(U.money(mc.projExpense, { compact: true })) : ui.delta(ma.vsPrev.expense.pct, { invert: true }) + ' vs anterior'],
+      ['Tasa de ahorro', mc.projRate === null ? '—' : U.pct(mc.projRate, 1), mc.isCur ? 'proyectada · meta 20 %' : 'meta 20 %'],
+      mc.isCur ? ['Cupo diario', ui.amt(mc.dailyAllowance), 'para no cerrar en negativo'] : ['Gasto diario', ui.amt(mc.dailyAvg), 'promedio del mes'],
+      ['Ahorro e inversión', ui.amt(c.saving + c.investment), 'apartado este mes'],
+      ['Patrimonio', c.netWorth === null ? '—' : ui.amt(c.netWorth), c.isCurrent ? 'a hoy' : 'al cierre']
+    ], 'six');
+
+    // 3. Ritmo de gasto
+    const now = mc.isCur ? mc.series.cur[mc.days - 1] || 0 : mc.expense;
+    const paceSub = mc.isCur
+      ? 'Llevas ' + esc(U.money(now)) + (mc.sameDayPrev !== null ? '; el mes anterior a esta altura ' + esc(U.money(mc.sameDayPrev)) : '') + (mc.sameDayAvg !== null ? '; tu promedio ' + esc(U.money(mc.sameDayAvg)) : '') + '. La proyección mezcla tu ritmo de este mes con tu historial.'
+      : 'Gasto acumulado día a día frente a tu promedio y al mes anterior.';
+    const pace = vh.section('Ritmo de gasto', '<div class="chart-box" data-pace></div>', { sub: paceSub });
+
+    // 4. Salud y recomendaciones
+    const sc = AD.score(St, key);
+    const tips = AD.tips(St, key);
+    const health = vh.section('Salud financiera', vh.healthBlock(sc), { sub: 'Puntaje de 0 a 100. Es una guía descriptiva, no asesoría profesional.' });
+    const advice = vh.section('Recomendaciones', vh.tipList(tips));
+
+    // 5. Regla 50/30/20
+    const r = AD.rule503020(St, key);
+    const seg = (cls, x) => '<span class="' + cls + '" style="width:' + Math.max(0, Math.min(100, x.pct || 0)).toFixed(1) + '%"></span>';
+    const brow = (cls, label, x, desc) => '<li><i class="dot ' + cls + '"></i><div><b>' + label + '</b><small>' + desc + '</small></div><span class="b-pct ' + (x.pct === null ? '' : (cls === 'sv' ? (x.pct >= x.target ? 'ok' : 'bad') : (x.pct <= x.target ? 'ok' : 'bad'))) + '">' + (x.pct === null ? '—' : U.pct(x.pct, 0)) + ' <small>/ ' + x.target + ' %</small></span><span class="b-amt">' + ui.amt(x.amount) + '</span></li>';
+    const rule = vh.section('Regla 50/30/20', '<div class="split-bar">' + seg('nd', r.needs) + seg('wt', r.wants) + seg('sv', r.saving) + '<i class="mark" style="left:50%"></i><i class="mark" style="left:80%"></i></div>' +
+      '<ul class="buckets">' + brow('nd', 'Necesidades', r.needs, 'vivienda, servicios, mercado, transporte, salud, deudas') + brow('wt', 'Gustos', r.wants, 'restaurantes, entretenimiento, compras, suscripciones') +
+      brow('sv', 'Ahorro', r.saving, 'lo que no gastas: ' + esc(U.money(r.saving.explicit, { compact: true })) + ' apartado explícitamente') + '</ul>', { sub: 'Sobre tu ingreso (' + esc(r.basis) + '). Referencia: 50 % necesidades, 30 % gustos, 20 % ahorro.' });
+
+    // 6. Categorías vs. promedio (barra = proyección/real, marca = promedio)
+    const cats = AD.categoryPace(St, key).slice(0, 10);
+    const maxV = Math.max(1, ...cats.map(x => Math.max(x.proj, x.avg)));
+    const catHTML = cats.length ? '<ul class="bullets">' + cats.map(x => {
+      const over = x.avg > 0 && x.proj > x.avg * 1.1, under = x.avg > 0 && x.proj < x.avg * 0.9;
+      return '<li><div class="bl-top"><span><i class="dot" style="background:' + esc(x.color) + '"></i>' + esc(x.name) + '</span><span>' + ui.amt(mc.isCur ? x.proj : x.cur) +
+        (x.pct !== null && x.avg > 0 ? ' <small class="' + (over ? 'neg' : under ? 'pos' : 'muted') + '">' + (x.pct >= 0 ? '+' : '−') + U.pct(Math.abs(x.pct), 0) + '</small>' : '') + '</span></div>' +
+        '<div class="bl-track">' + (mc.isCur ? '<span class="bl-cur" style="width:' + (x.cur / maxV * 100).toFixed(1) + '%;background:' + esc(x.color) + '"></span><span class="bl-proj" style="width:' + (Math.max(0, x.proj - x.cur) / maxV * 100).toFixed(1) + '%;background:' + esc(x.color) + '"></span>' : '<span class="bl-cur" style="width:' + (x.cur / maxV * 100).toFixed(1) + '%;background:' + esc(x.color) + '"></span>') +
+        (x.avg > 0 ? '<i class="bl-avg" style="left:' + (x.avg / maxV * 100).toFixed(1) + '%" title="Promedio ' + esc(U.money(x.avg)) + '"></i>' : '') + '</div></li>';
+    }).join('') + '</ul><p class="foot-note">' + (mc.isCur ? 'Barra sólida: gastado. Barra clara: lo que falta según tu ritmo. ' : '') + 'Línea vertical: tu promedio de 3 meses.</p>' : ui.emptyState('pie', 'Sin gastos en este mes', '');
+    const catSec = vh.section('Categorías frente a tu promedio', catHTML, { action: '<a class="link" href="#/movimientos?period=month&month=' + key + '&type=expense">Ver gastos</a>' });
+
+    // 7. Comparación detallada
     const rows = (cmp) => [
       ['Ingresos', cmp.income.cur, cmp.income.prev], Object.assign(['Gastos', cmp.expense.cur, cmp.expense.prev], { invert: true }), ['Balance', cmp.net.cur, cmp.net.prev],
       ['Ahorro', cmp.saving.cur, cmp.saving.prev], ['Inversión', cmp.investment.cur, cmp.investment.prev],
       Object.assign(['Tasa de ahorro', cmp.savingsRate.cur, cmp.savingsRate.prev], { pct: true })];
     let cmpHTML = vh.compareTable(rows(ma.vsPrev), U.monthLabel(key, true), ma.prevLabel.replace(/^(\w+) (\d{4})/, (m, a, b) => a.slice(0, 3).toLowerCase() + ' ' + b.slice(2)));
     if (ma.vsYoy) cmpHTML += '<h3 class="h3">Mismo mes del año anterior</h3>' + vh.compareTable(rows(ma.vsYoy), U.monthLabel(key, true), U.monthLabel(U.addMonthKey(key, -12), true));
-    else cmpHTML += '<p class="muted small">Sin datos del mismo mes del año anterior (' + esc(U.monthLabel(U.addMonthKey(key, -12))) + ').</p>';
-    const cats = ma.catVsPrev.filter(x => x.cur > 0).sort((a, b) => b.cur - a.cur);
-    const catHTML = cats.length ? '<div class="bars">' + cats.slice(0, 10).map(x => vh.barRow(x.name, x.cur, c.expense ? x.cur / c.expense * 100 : 0, x.color, ' ' + ui.delta(x.pct, { invert: true, title: 'vs período anterior' }))).join('') + '</div>' : ui.emptyState('pie', 'Sin gastos en este mes', '');
-    const ins = A.insights(St, key);
-    const fixedPct = c.expense ? c.fixed / c.expense * 100 : 0;
-    el.innerHTML = '<div class="page">' + analysisTabs('mes') + vh.pageHead('Análisis mensual', '', vh.monthPicker(key, 'mes')) +
-      (c.count === 0 && ma.prev.count === 0 ? noData() :
-        body.join('') +
-        '<div class="grid-2">' + vh.card('Comparación', cmpHTML) + vh.card('Categorías principales', catHTML, { action: '<a class="link" href="#/movimientos?period=month&month=' + key + '&type=expense">Ver gastos</a>' }) + '</div>' +
-        '<div class="grid-2">' + vh.card('Patrones del mes', ins.length ? '<ul class="insights">' + ins.map(i => '<li class="ins ' + i.dir + '">' + esc(i.text) + '</li>').join('') + '</ul>' : '<p class="muted">Se necesitan más datos para detectar patrones.</p>', { icon: 'pulse' }) +
-        vh.card('Gastos fijos y variables', '<div class="stack-bar"><span class="fixed" style="width:' + fixedPct.toFixed(1) + '%"></span><span class="variable" style="width:' + (c.expense ? 100 - fixedPct : 0).toFixed(1) + '%"></span></div>' +
-          '<div class="kpis two">' + vh.kpi('Fijos', ui.amt(c.fixed), U.pct(fixedPct, 0) + ' del gasto') + vh.kpi('Variables', ui.amt(c.variable), U.pct(c.expense ? 100 - fixedPct : null, 0) + ' del gasto') + '</div>') + '</div>' +
-        '<p class="center"><a class="btn ghost" href="#/movimientos?period=month&month=' + key + '">Ver los ' + c.count + ' movimientos de ' + esc(U.monthLabel(key).toLowerCase()) + '</a></p>') + '</div>';
+    const margin = A.monthMargin(St, key);
+    const mrow = (l, v, cls) => '<div class="calc-row ' + (cls || '') + '"><span>' + esc(l) + '</span>' + ui.amt(v) + '</div>';
+    const detail = vh.section('Detalle', '<details class="more"><summary>Comparación con el período anterior</summary><div class="more-body">' + cmpHTML + '<p class="foot-note">' + esc(ma.prevLabel) + (c.isCurrent ? ': mismos días transcurridos, para comparar justo.' : '.') + '</p></div></details>' +
+      '<details class="more"><summary>Cómo se calcula el cierre</summary><div class="more-body">' +
+      mrow('Ingresos registrados', c.income) + (mc.scheduled.income ? mrow('+ Ingresos programados', mc.scheduled.income) : '') + (mc.incomeEstimated ? mrow('+ Ingreso estimado (promedio 3 meses)', mc.incomeGap) : '') +
+      mrow('− Gastos registrados', c.expense) + (mc.fixedPending ? mrow('− Gastos fijos pendientes', mc.fixedPending) : '') + (mc.otherScheduled ? mrow('− Otros gastos programados', mc.otherScheduled) : '') +
+      (mc.isCur ? mrow('− Gasto variable restante (' + esc(U.money(mc.varDaily)) + '/día × ' + (mc.daysInMonth - mc.days) + ' días)', U.round2(mc.varDaily * (mc.daysInMonth - mc.days))) : '') +
+      mrow('= Cierre', mc.projNet, 'total') + '<p class="foot-note">Margen tras ahorro, inversión, abonos y aportes a metas pendientes: <b>' + esc(U.money(margin.margin)) + '</b>.</p></div></details>');
+
+    el.innerHTML = '<div class="page analysis">' + head + close + stats +
+      '<div class="dash-grid"><div class="col">' + pace + catSec + rule + '</div><div class="col">' + health + advice + detail + '</div></div>' +
+      '<p class="center"><a class="btn ghost" href="#/movimientos?period=month&month=' + key + '">Ver los ' + c.count + ' movimientos de ' + esc(monthName) + '</a></p></div>';
+    vh.mountPace(el.querySelector('[data-pace]'), mc, 220);
+    const g = el.querySelector('[data-gauge]');
+    if (g) C.mount(g, { type: 'gauge', value: sc.total, size: 116, label: 'Salud financiera' });
   }
 
   // ================================ AÑO ================================
@@ -233,13 +284,17 @@
       '<details><summary>Cálculo</summary><p class="formula">' + esc(m.formula) + '</p><ul>' + m.inputs.map(([l, v]) => '<li><span>' + esc(l) + '</span>' + ui.amt(v) + '</li>').join('') + '</ul></details></div>').join('');
     const st = St.settings();
     const ef = h.emergency;
-    el.innerHTML = '<div class="page">' + analysisTabs('salud') + vh.pageHead('Indicadores financieros', 'Métricas descriptivas con su fórmula. No hay puntaje: tú decides qué significan para ti.') +
-      '<p class="foot-note">Base: ' + esc(h.basisTxt) + '.</p><div class="metrics">' + cards + '</div>' +
+    const sc = F.advisor.score(St);
+    el.innerHTML = '<div class="page">' + analysisTabs('salud') + vh.pageHead('Indicadores financieros', 'Tu puntaje de salud financiera y cada métrica con su fórmula.') +
+      '<div class="grid-2">' + vh.section('Salud financiera', vh.healthBlock(sc)) + vh.section('Recomendaciones', vh.tipList(F.advisor.tips(St))) + '</div>' +
+      vh.section('Métricas', '<p class="sec-sub">Base: ' + esc(h.basisTxt) + '.</p><div class="metrics">' + cards + '</div>') +
       vh.card('Calculadora de fondo de emergencia', '<div class="ef-calc">' +
         '<label class="field"><span class="lbl">Gasto mensual promedio</span><input data-ef="exp" inputmode="decimal" value="' + esc(ui.amountValue(Math.round(h.avgExpense6))) + '"><span class="hint">Prellenado con tu promedio de los últimos 6 meses.</span></label>' +
         '<label class="field"><span class="lbl">Meses objetivo</span><select data-ef="months">' + ui.options({ 3: '3 meses', 4: '4 meses', 6: '6 meses', 9: '9 meses', 12: '12 meses' }, st.emergencyMonths || 6) + '</select></label>' +
         '<label class="field"><span class="lbl">Fondo actual</span><input data-ef="cur" inputmode="decimal" value="' + esc(ui.amountValue(Math.round(ef.amount))) + '"><span class="hint">Tomado de: ' + esc(ef.label) + '. Puedes ajustarlo.</span></label>' +
         '</div><div data-ef-out></div>', { icon: 'shield' }) + '</div>';
+    const gg = el.querySelector('[data-gauge]');
+    if (gg) C.mount(gg, { type: 'gauge', value: sc.total, size: 116, label: 'Salud financiera' });
     const out = el.querySelector('[data-ef-out]');
     el.querySelectorAll('[data-ef="exp"],[data-ef="cur"]').forEach(i => ui.bindAmountInput(i));
     const calc = () => {

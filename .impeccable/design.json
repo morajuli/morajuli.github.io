@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T00:00:00Z",
+  "title": "Design System: Finanzas personales",
+  "extensions": {
+    "colorMeta": {
+      "ledger-green": { "role": "primary", "displayName": "Ledger Green", "canonical": "#0c7d45", "dark": "#3ddc84", "tonalRamp": ["#06301b", "#09502d", "#0c7d45", "#1f9a5b", "#3ddc84", "#7fe8ad", "#bdf2d3", "#e2f4e9"] },
+      "ledger-green-text": { "role": "primary", "displayName": "Ledger Green Text", "canonical": "#0a7340", "dark": "#5fe39a" },
+      "ledger-green-soft": { "role": "primary", "displayName": "Ledger Green Soft", "canonical": "#e2f4e9", "dark": "#11301f" },
+      "income": { "role": "semantic", "displayName": "Income", "canonical": "#0c7d45", "dark": "#3ddc84" },
+      "expense": { "role": "semantic", "displayName": "Expense", "canonical": "#cf3a31", "dark": "#ff6f62", "tonalRamp": ["#3d100d", "#6e1d18", "#a42d26", "#cf3a31", "#e5625a", "#ff8a80", "#ffc2bc", "#fdebe9"] },
+      "saving": { "role": "semantic", "displayName": "Saving", "canonical": "#2c6bd6", "dark": "#74abff" },
+      "invest": { "role": "semantic", "displayName": "Invest", "canonical": "#7647d6", "dark": "#b597ff" },
+      "debt": { "role": "semantic", "displayName": "Debt", "canonical": "#ad680a", "dark": "#f1a64b" },
+      "warn": { "role": "semantic", "displayName": "Warn", "canonical": "#a87700", "dark": "#f2c14e" },
+      "neutral": { "role": "semantic", "displayName": "Neutral transfer", "canonical": "#66707c", "dark": "#9ba5b1" },
+      "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#f4f5f7", "dark": "#0b0d10", "tonalRamp": ["#0b0d10", "#15181d", "#262b32", "#3b444f", "#5d6775", "#a8b0ba", "#e1e4e9", "#f4f5f7"] },
+      "surface": { "role": "neutral", "displayName": "Surface", "canonical": "#ffffff", "dark": "#15181d" },
+      "surface-2": { "role": "neutral", "displayName": "Surface 2", "canonical": "#f0f2f5", "dark": "#1c2026" },
+      "surface-3": { "role": "neutral", "displayName": "Surface 3", "canonical": "#e7eaee", "dark": "#262b32" },
+      "rail": { "role": "neutral", "displayName": "Rail", "canonical": "#eceef2", "dark": "#111418" },
+      "ink": { "role": "neutral", "displayName": "Ink", "canonical": "#0f1419", "dark": "#eef1f4" },
+      "ink-2": { "role": "neutral", "displayName": "Ink 2", "canonical": "#3b444f", "dark": "#bcc4cd" },
+      "muted": { "role": "neutral", "displayName": "Muted", "canonical": "#5d6775", "dark": "#8e98a4" },
+      "line": { "role": "neutral", "displayName": "Line", "canonical": "#e1e4e9", "dark": "#272c33" },
+      "line-2": { "role": "neutral", "displayName": "Line 2", "canonical": "#eceef1", "dark": "#1f2329" },
+      "vault": { "role": "neutral", "displayName": "Vault", "canonical": "#0f1419", "dark": "#171b21" },
+      "vault-ink": { "role": "neutral", "displayName": "Vault Ink", "canonical": "#f5f7fa" },
+      "vault-muted": { "role": "neutral", "displayName": "Vault Muted", "canonical": "#9ba5b2" },
+      "vault-up": { "role": "semantic", "displayName": "Vault Up", "canonical": "#3ddc84" },
+      "vault-down": { "role": "semantic", "displayName": "Vault Down", "canonical": "#ff8a80" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "The available balance on the Vault card; sibling big figures (net worth, month net, margin) share weight and tracking." },
+      "amount-input": { "displayName": "Amount Input", "purpose": "The amount field of the movement sheet." },
+      "headline": { "displayName": "Headline", "purpose": "Page titles and the greeting." },
+      "title": { "displayName": "Title", "purpose": "Card and section headings." },
+      "body": { "displayName": "Body", "purpose": "Running text and list rows, tabular figures on." },
+      "label": { "displayName": "Label", "purpose": "KPI labels, meta lines, day headers." }
+    },
+    "shadows": [
+      { "name": "ambient", "value": "0 1px 2px rgba(15,20,25,.04), 0 4px 18px rgba(15,20,25,.05)", "purpose": "Light-mode cards and tiles; none in dark." },
+      { "name": "button-lift", "value": "0 1px 2px rgba(15,20,25,.06), 0 2px 8px rgba(15,20,25,.06)", "purpose": "Round actions, month picker, active sidebar item; none in dark." },
+      { "name": "vault", "value": "0 12px 32px rgba(15,20,25,.16)", "purpose": "Balance card, light only." },
+      { "name": "overlay", "value": "0 20px 60px rgba(8,12,18,.28)", "darkValue": "0 20px 60px rgba(0,0,0,.6)", "purpose": "Modals, toasts, chart tooltips." },
+      { "name": "green-glow", "value": "0 8px 22px color-mix(in srgb, var(--accent) 38%, transparent), 0 0 0 5px var(--bg)", "purpose": "Tab-bar + only." }
+    ],
+    "motion": [
+      { "name": "ease", "value": "cubic-bezier(.2, .8, .2, 1)", "purpose": "All state transitions." },
+      { "name": "duration-state", "value": "150ms", "purpose": "Hover and background changes." },
+      { "name": "duration-press", "value": "120ms", "purpose": "Press scale on buttons and pills." },
+      { "name": "duration-sheet", "value": "240ms", "purpose": "Bottom sheet / modal rise." }
+    ],
+    "breakpoints": [
+      { "name": "kpi-3", "value": "640px" },
+      { "name": "modal-center", "value": "700px" },
+      { "name": "grid-2", "value": "900px" },
+      { "name": "sidebar", "value": "960px" },
+      { "name": "dash-2col", "value": "1000px" },
+      { "name": "kpi-4", "value": "1100px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one green action per view.",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg viewBox=\"0 0 24 24\" width=\"17\" height=\"17\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg>Registrar movimiento</button>",
+      "css": ".ds-btn { display:inline-flex; align-items:center; gap:7px; min-height:42px; padding:9px 16px; border-radius:999px; border:1px solid #e1e4e9; background:#fff; color:#0f1419; font:620 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; cursor:pointer; transition:background .15s, transform .12s cubic-bezier(.2,.8,.2,1); } .ds-btn-primary { background:#0c7d45; border-color:#0c7d45; color:#fff; } .ds-btn-primary:hover { background:color-mix(in srgb,#0c7d45 88%,#0f1419); } .ds-btn:active { transform:scale(.97); } .ds-btn:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Default pill button on Surface with a hairline.",
+      "html": "<button class=\"ds-btn2\">Exportar respaldo</button>",
+      "css": ".ds-btn2 { min-height:42px; padding:9px 16px; border-radius:999px; border:1px solid #e1e4e9; background:#fff; color:#0f1419; font:620 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; cursor:pointer; transition:background .15s, transform .12s cubic-bezier(.2,.8,.2,1); } .ds-btn2:hover { background:#f0f2f5; } .ds-btn2:active { transform:scale(.97); } .ds-btn2:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Low-emphasis action beside a primary.",
+      "html": "<button class=\"ds-ghost\">Editar</button>",
+      "css": ".ds-ghost { min-height:42px; padding:9px 16px; border-radius:999px; border:1px solid transparent; background:transparent; color:#3b444f; font:620 15px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; cursor:pointer; } .ds-ghost:hover { background:#f0f2f5; } .ds-ghost:active { transform:scale(.97); } .ds-ghost:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; }"
+    },
+    {
+      "name": "Balance Card",
+      "kind": "card",
+      "refersTo": "balance-card",
+      "description": "Signature Vault card: available balance, delta pill, linked stats.",
+      "html": "<div class=\"ds-vault\"><div class=\"ds-vl\">Disponible hoy</div><div class=\"ds-vv\"><span class=\"ds-cur\">$</span>2.841.400</div><span class=\"ds-chip-down\">&minus;$1.999.400</span> <span class=\"ds-vl\">flujo de diciembre</span><div class=\"ds-vg\"><a class=\"ds-vs\" href=\"#\"><span class=\"ds-vl\">Patrimonio</span>$26.410.200</a><a class=\"ds-vs\" href=\"#\"><span class=\"ds-vl\">Ahorrado</span>$9.545.900</a></div></div>",
+      "css": ".ds-vault { background:#0f1419; color:#f5f7fa; border-radius:24px; padding:20px 20px 16px; box-shadow:0 12px 32px rgba(15,20,25,.16); font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; } .ds-vl { font-size:.84rem; color:#9ba5b2; font-weight:580; display:block; } .ds-vv { font-size:2.8rem; font-weight:760; letter-spacing:-.035em; line-height:1.05; margin:4px 0 8px; } .ds-cur { font-size:.66em; opacity:.55; position:relative; top:-.3em; } .ds-chip-down { display:inline-flex; padding:3px 9px; border-radius:999px; font-weight:680; font-size:.82rem; background:color-mix(in srgb,#ff8a80 16%,transparent); color:#ff8a80; } .ds-vg { display:grid; grid-template-columns:1fr 1fr; gap:1px; margin:0 -8px; padding-top:18px; } .ds-vs { padding:10px; border-radius:14px; color:#f5f7fa; text-decoration:none; font-weight:680; display:flex; flex-direction:column; } .ds-vs:hover { background:rgba(255,255,255,.09); } .ds-vs:focus-visible { outline:2px solid #3ddc84; outline-offset:2px; }"
+    },
+    {
+      "name": "Round Action",
+      "kind": "custom",
+      "refersTo": "action-round",
+      "description": "54px circular quick action with a semantic-hue icon.",
+      "html": "<button class=\"ds-action\"><span class=\"ds-ai\"><svg viewBox=\"0 0 24 24\" width=\"23\" height=\"23\" fill=\"none\" stroke=\"#cf3a31\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4v11M7 10l5 5 5-5M5 20h14\"/></svg></span><span class=\"ds-al\">Gasto</span></button>",
+      "css": ".ds-action { display:flex; flex-direction:column; align-items:center; gap:7px; background:none; border:0; cursor:pointer; color:#3b444f; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; } .ds-ai { width:54px; height:54px; border-radius:50%; display:grid; place-items:center; background:#fff; box-shadow:0 1px 2px rgba(15,20,25,.06),0 2px 8px rgba(15,20,25,.06); transition:transform .14s cubic-bezier(.2,.8,.2,1), background .15s; } .ds-action:hover .ds-ai { background:#f0f2f5; } .ds-action:active .ds-ai { transform:scale(.92); } .ds-action:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; border-radius:6px; } .ds-al { font-size:.76rem; font-weight:600; }"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Choice pill; selected inverts to ink.",
+      "html": "<span class=\"ds-chips\"><button class=\"ds-chip ds-on\">Mercado</button><button class=\"ds-chip\">Transporte <small>12</small></button></span>",
+      "css": ".ds-chips { display:flex; gap:7px; flex-wrap:wrap; } .ds-chip { display:inline-flex; align-items:center; gap:7px; padding:8px 13px; border-radius:999px; border:1px solid #e1e4e9; background:#fff; color:#0f1419; font:580 .87rem system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; cursor:pointer; transition:background .12s; } .ds-chip small { color:#5d6775; font-size:.76rem; } .ds-chip:hover { background:#f0f2f5; } .ds-chip:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; } .ds-chip.ds-on { background:#0f1419; color:#f4f5f7; border-color:#0f1419; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "46px field with green focus halo.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-lbl\">Descripción</span><input class=\"ds-input\" placeholder=\"Ej. Almuerzo\"></label>",
+      "css": ".ds-field { display:flex; flex-direction:column; gap:6px; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; } .ds-lbl { font-size:.82rem; font-weight:640; color:#3b444f; } .ds-input { min-height:46px; padding:10px 13px; border:1px solid #e1e4e9; border-radius:14px; background:#fff; color:#0f1419; font-size:16px; transition:border-color .15s, box-shadow .15s; } .ds-input:hover { border-color:#a8b0ba; } .ds-input:focus, .ds-input:focus-visible { outline:none; border-color:#0c7d45; box-shadow:0 0 0 3px color-mix(in srgb,#0c7d45 22%,transparent); }"
+    },
+    {
+      "name": "Transaction Row",
+      "kind": "custom",
+      "refersTo": "tx-avatar",
+      "description": "Movement list row with tinted circular avatar and signed amount.",
+      "html": "<button class=\"ds-tx\"><span class=\"ds-txi\"><svg viewBox=\"0 0 24 24\" width=\"19\" height=\"19\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4v11M7 10l5 5 5-5M5 20h14\"/></svg></span><span class=\"ds-txm\"><b>Carulla</b><small>Alimentación · Mercado · Tarjeta Visa</small></span><span class=\"ds-txa\">&minus;$205.600</span></button>",
+      "css": ".ds-tx { display:grid; grid-template-columns:42px minmax(0,1fr) auto; gap:12px; align-items:center; width:100%; text-align:left; background:none; border:0; padding:9px 6px; border-radius:14px; cursor:pointer; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; font-variant-numeric:tabular-nums; color:#0f1419; transition:background .12s; } .ds-tx:hover { background:#f0f2f5; } .ds-tx:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; } .ds-txi { width:42px; height:42px; border-radius:50%; display:grid; place-items:center; color:#cf3a31; background:color-mix(in srgb,#cf3a31 15%,transparent); } .ds-txm { display:flex; flex-direction:column; min-width:0; } .ds-txm b { font-weight:640; font-size:.94rem; } .ds-txm small { font-size:.78rem; color:#5d6775; } .ds-txa { font-weight:680; font-size:.96rem; color:#cf3a31; }"
+    },
+    {
+      "name": "Tab Bar",
+      "kind": "nav",
+      "refersTo": "tab-add",
+      "description": "Phone bottom navigation with raised green +.",
+      "html": "<nav class=\"ds-tabs\"><a class=\"ds-on\" href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 11l8-7 8 7v9h-5v-6h-6v6H4z\"/></svg>Inicio</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01\"/></svg>Movimientos</a><button class=\"ds-add\" aria-label=\"Registrar\"><svg viewBox=\"0 0 24 24\" width=\"28\" height=\"28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"><path d=\"M12 5v14M5 12h14\"/></svg></button><a href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M4 20h16M7 16V10M12 16V6M17 16v-4\"/></svg>Análisis</a><a href=\"#\"><svg viewBox=\"0 0 24 24\" width=\"22\" height=\"22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\"><path d=\"M6 12h.01M12 12h.01M18 12h.01\"/></svg>Más</a></nav>",
+      "css": ".ds-tabs { display:grid; grid-template-columns:repeat(5,1fr); align-items:center; height:66px; margin-top:24px; background:color-mix(in srgb,#fff 92%,transparent); border-top:1px solid #e1e4e9; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; } .ds-tabs a { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:.7rem; font-weight:560; color:#5d6775; text-decoration:none; } .ds-tabs a:hover { color:#0f1419; } .ds-tabs a:focus-visible { outline:2px solid #0c7d45; outline-offset:2px; border-radius:6px; } .ds-tabs a.ds-on { color:#0f1419; font-weight:680; } .ds-tabs a.ds-on svg { color:#0c7d45; } .ds-add { justify-self:center; width:56px; height:56px; border-radius:50%; border:0; background:#0c7d45; color:#fff; display:grid; place-items:center; transform:translateY(-14px); cursor:pointer; box-shadow:0 8px 22px color-mix(in srgb,#0c7d45 38%,transparent),0 0 0 5px #f4f5f7; transition:transform .18s cubic-bezier(.2,.8,.2,1); } .ds-add:active { transform:translateY(-14px) scale(.94); } .ds-add:focus-visible { outline:2px solid #0c7d45; outline-offset:4px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Pocket Ledger",
+    "overview": "The category standard for a mobile money app, built to a Revolut level of finish. Every screen opens on one fact: what is available now, set in a big, confident figure on a near-black balance card. Under it sits a row of round actions, then one-tap frequent expenses, then a clean list of movements. Everything else, analysis, budgets and net worth, stays a tab away. The ground is a cool neutral grey. In light mode cards are white and lifted by a faint ambient shadow, with no borders. In dark mode they turn graphite, lose their shadow and get a 1px hairline instead. Neither theme is derived from the other. Each has its own tuned values.\n\nThe system is quiet by design. Colour carries meaning and is never decoration. One green means \"do this\" or \"you are here\". Income, expense, saving, investment and debt each have a fixed semantic hue, and that hue appears only on their icons, amounts and avatars. Type uses the platform's own sans with tabular figures, so amounts line up in columns and the app loads with no network. Motion is limited to state changes (150 to 250ms).\n\nIt refuses the old dashboard's wall of equal cards and rows of chips. Hierarchy comes from one dominant dark card and plenty of breathing room, not from many boxes competing for attention.",
+    "keyCharacteristics": [
+      "One near-black balance card per screen, at most. It is the only dark mass in light mode.",
+      "Round 54px action buttons and 42px circular avatars tinted with the semantic hue.",
+      "Large rounded cards (20px), pill buttons and chips (999px), a bottom sheet on the phone (26px top corners).",
+      "System UI sans with tabular figures everywhere, and a raised currency sign at 0.66em.",
+      "Light: shadows, no borders. Dark: borders, no shadows."
+    ],
+    "rules": [
+      { "name": "The One Green Rule", "body": "Ledger Green marks primary action and current location: one primary button per view, the tab-bar +, the active navigation icon, focus. It never fills decorative surfaces, card headers or illustrations.", "section": "colors" },
+      { "name": "The Ink Selection Rule", "body": "Filter and choice selections (chips, subtabs) invert to ink on ground rather than turning green, so green stays reserved for action. Movement-type tabs take their semantic hue when selected.", "section": "colors" },
+      { "name": "The Twin Themes Rule", "body": "Every colour has a hand-tuned dark value. Dark mode is never produced by inverting or dimming the light theme. It follows the system unless `data-theme` overrides it.", "section": "colors" },
+      { "name": "The Raised Currency Rule", "body": "The currency sign in `.amt` is set at 0.66em, weight 550, 60% opacity, raised 0.3em. Figures carry the weight and symbols recede.", "section": "typography" },
+      { "name": "The Shadow or Line Rule", "body": "A surface gets a shadow in light mode or a hairline in dark mode, never both and never neither.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do use Ledger Green (#0c7d45 / #3ddc84) only for the primary action, the active location and focus.",
+      "Do give every new colour both a light and a hand-tuned dark value, in `:root` and under both dark selectors.",
+      "Do set amounts with the `.amt` pattern: tabular figures and the raised 0.66em currency sign.",
+      "Do colour money by kind: income green, expense red, transfer neutral grey, saving blue, invest violet, debt amber.",
+      "Do lift light-mode surfaces with the ambient shadow and outline dark-mode surfaces with a 1px Line 2 hairline.",
+      "Do keep motion between 150 and 250ms, for state changes only, and respect reduced motion."
+    ],
+    "donts": [
+      "Don't load web fonts or icon packages. Icons are inline 24px stroke SVGs at 1.8 stroke width.",
+      "Don't put more than one Vault card on a screen, or use the dark card as a generic container.",
+      "Don't add borders to light-mode cards or shadows to dark-mode cards.",
+      "Don't turn chips or filters green when selected. They invert to ink.",
+      "Don't build walls of equal cards or rows of KPI chips. Rank information under one dominant figure.",
+      "Don't add load or entrance animations."
+    ]
+  }
+}

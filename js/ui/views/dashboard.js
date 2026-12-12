@@ -30,71 +30,41 @@
     }).join('') + (pend.length > shown.length ? '<p class="muted small">Y ' + (pend.length - shown.length) + ' más.</p>' : '') + '</div>', { cls: 'pending-card', icon: 'clock', sub: 'Pagos recurrentes cuya fecha ya llegó. Confirma para registrarlos con el valor real.' });
   }
 
-  function hero() {
+  /** Cabecera abierta: lo disponible hoy, cierre proyectado y cupo diario (sin tarjeta). */
+  function hero(mc) {
     const nw = L.netWorthAt(St, U.today());
-    const first = L.firstDataMonth(St);
-    const keys = U.monthRange(U.addMonthKey(U.currentMonthKey(), -11) > first ? U.addMonthKey(U.currentMonthKey(), -11) : first, U.currentMonthKey());
-    const series = keys.map(k => L.netWorthAt(St, U.monthEnd(k) > U.today() ? U.today() : U.monthEnd(k)).netWorth);
-    const prev = L.netWorthAt(St, U.addDays(U.monthStart(U.currentMonthKey()), -1)).netWorth;
-    const diff = nw.netWorth - prev;
-    window.__heroSpark = series;
-    return '<section class="hero">' +
-      '<div class="hero-top"><div><span class="hero-label">Patrimonio neto</span><div class="hero-value">' + ui.amt(nw.netWorth) + '</div>' +
-      '<span class="hero-sub">' + (prev !== 0 || diff !== 0 ? (diff >= 0 ? '+' : '−') + esc(U.money(Math.abs(diff))) + ' en ' + esc(U.MONTHS[Number(U.today().slice(5, 7)) - 1]) + '<br>' : '') + 'Activos ' + esc(U.money(nw.assets, { compact: true })) + ' − Pasivos ' + esc(U.money(nw.liabilities, { compact: true })) + '</span></div>' +
-      '<div class="hero-spark" data-chart-spark></div></div>' +
-      '<div class="hero-grid">' +
-      '<a href="#/cuentas" class="hero-stat"><span>Disponible</span>' + ui.amt(nw.available) + '</a>' +
-      '<a href="#/metas" class="hero-stat"><span>Ahorrado</span>' + ui.amt(nw.savings) + '</a>' +
-      '<a href="#/inversiones" class="hero-stat"><span>Invertido</span>' + ui.amt(nw.invested) + '</a>' +
-      '<a href="#/deudas" class="hero-stat"><span>Deudas</span>' + ui.amt(nw.debts + nw.cardDebt) + '</a>' +
+    const monthName = U.MONTHS[Number(U.today().slice(5, 7)) - 1];
+    const chips = [];
+    if (mc.projIncome || mc.expense) chips.push('<span class="hero-chip ' + (mc.projNet >= 0 ? 'up' : 'down') + '">' + ui.icon(mc.projNet >= 0 ? 'up' : 'down', 'tiny') + (mc.projNet >= 0 ? '+' : '−') + esc(U.money(Math.abs(mc.projNet), { compact: Math.abs(mc.projNet) >= 1e7 })) + ' al cierre de ' + esc(monthName) + '</span>');
+    if (mc.dailyAllowance !== null && (mc.projIncome || mc.expense)) chips.push('<span class="hero-chip neutral">' + ui.icon('clock', 'tiny') + 'Puedes gastar ' + esc(U.money(mc.dailyAllowance)) + ' por día</span>');
+    return '<section class="hero" aria-label="Resumen de hoy">' +
+      '<span class="hero-label">Disponible hoy</span><div class="hero-value">' + ui.amt(nw.available) + '</div>' +
+      (chips.length ? '<div class="hero-sub">' + chips.join('') + '</div>' : '') +
+      '<div class="hero-strip">' +
+      '<a href="#/patrimonio"><span>Patrimonio</span>' + ui.amt(nw.netWorth) + '</a>' +
+      '<a href="#/metas"><span>Ahorrado</span>' + ui.amt(nw.savings) + '</a>' +
+      '<a href="#/inversiones"><span>Invertido</span>' + ui.amt(nw.invested) + '</a>' +
+      '<a href="#/deudas"><span>Deudas</span>' + ui.amt(nw.debts + nw.cardDebt) + '</a>' +
       '</div>' + (nw.foreign.length ? '<p class="hero-foot">' + ui.icon('info', 'tiny') + ' ' + nw.foreign.length + ' cuenta(s) en otra moneda no se suman (sin conversión).</p>' : '') + '</section>';
   }
 
-  function monthBlock() {
-    const key = U.currentMonthKey();
-    const ma = A.monthAnalysis(St, key);
-    const c = ma.cur, v = ma.vsPrev;
-    const d = (m, inv) => ui.delta(v[m].pct, { invert: inv, title: 'vs ' + ma.prevLabel });
-    const body = '<div class="kpis six">' +
-      vh.kpi('Ingresos', ui.amt(c.income), d('income')) +
-      vh.kpi('Gastos', ui.amt(c.expense), d('expense', true)) +
-      vh.kpi('Flujo de caja', ui.amt(c.net, { colored: true }), 'Ingresos − Gastos') +
-      vh.kpi('Ahorro', ui.amt(c.saving), d('saving')) +
-      vh.kpi('Inversión', ui.amt(c.investment), d('investment')) +
-      vh.kpi('Tasa de ahorro', U.pct(c.savingsRate, 0), c.income ? '(I − G) ÷ I' : 'sin ingresos aún') +
-      '</div><p class="foot-note">Variación frente a ' + esc(ma.prevLabel) + '. Las transferencias entre tus cuentas no cuentan como ingreso ni gasto.</p>';
-    return vh.card('Resumen de ' + U.monthLabel(key).toLowerCase(), body, { action: '<a class="link" href="#/mes">Análisis del mes</a>' });
+  /** Pulso del mes: gráfica de ritmo de gasto + cifras proyectadas. */
+  function monthPulse(mc) {
+    const ahead = mc.sameDayAvg !== null ? mc.series.cur[mc.days - 1] - mc.sameDayAvg : null;
+    const paceTxt = ahead === null ? '' : '<p class="sec-sub">Al día ' + mc.days + ' llevas ' + esc(U.money(mc.series.cur[mc.days - 1] || 0)) + ': ' + esc(U.money(Math.abs(ahead))) + (ahead > 0 ? ' más' : ' menos') + ' que tu promedio a esta altura.</p>';
+    return vh.section('Tu mes', paceTxt + '<div class="chart-box" data-pace></div>' +
+      vh.statPanel([
+        ['Ingresos', ui.amt(mc.projIncome), mc.incomeEstimated ? 'incluye ' + esc(U.money(mc.incomeGap, { compact: true })) + ' estimado' : mc.scheduled.income ? 'incluye programados' : 'registrados'],
+        ['Gasto proyectado', ui.amt(mc.projExpense), 'llevas ' + esc(U.money(mc.expense, { compact: true }))],
+        ['Ahorro proyectado', mc.projRate === null ? '—' : U.pct(mc.projRate, 0), 'meta 20 %']
+      ], 'three'), { action: '<a class="link" href="#/mes">Análisis</a>' });
   }
 
-  function marginBlock() {
-    const m = A.monthMargin(St);
-    const row = (l, v, cls) => '<div class="calc-row ' + (cls || '') + '"><span>' + esc(l) + '</span>' + ui.amt(v) + '</div>';
-    const body = '<div class="margin-value ' + (m.margin < 0 ? 'neg' : '') + '">' + ui.amt(m.margin) + '</div>' +
-      '<details class="calc"><summary>Cómo se calcula</summary>' +
-      row('Ingresos registrados', m.income) + (m.scheduledIn ? row('+ Ingresos programados pendientes', m.scheduledIn) : '') +
-      row('− Gastos del mes', m.expense) + row('− Ahorro, inversión y abonos a capital', m.committed) +
-      row('− Pagos programados pendientes', m.scheduled) + row('− Aportes a metas pendientes', m.goalsPending) + row('= Margen', m.margin, 'total') + '</details>';
-    return vh.card('Margen del mes', '<p class="card-sub">Lo que queda del mes después de tus gastos, compromisos programados y aportes a metas. Es un cálculo, no una recomendación.</p>' + body, { icon: 'target' });
-  }
-
-  function categoriesBlock() {
-    const key = U.currentMonthKey();
-    const es = A.expenseStats(St, key);
-    if (!es.total) return vh.card('Gastos por categoría', ui.emptyState('pie', 'Sin gastos este mes', 'Cuando registres gastos verás aquí en qué se va tu dinero.'));
-    const budgets = St.all('budgets');
-    const bmap = new Map(budgets.map(b => [b.categoryId, b]));
-    const list = es.categories.slice(0, 6).map(c => {
-      const b = bmap.get(c.id);
-      const extra = b ? ' <small class="muted">de ' + esc(U.money(b.amount, { compact: true })) + '</small>' : '';
-      return vh.barRow(c.name, c.amount, b ? c.amount / b.amount * 100 : c.share, c.color, extra);
-    }).join('');
-    return vh.card('Gastos por categoría', '<div class="split"><div data-chart-donut></div><div class="bars">' + list + '</div></div>', { action: '<a class="link" href="#/gastos">Ver gastos</a>' });
-  }
-
-  function insightsBlock() {
-    const ins = A.insights(St).slice(0, 5);
-    if (!ins.length) return '';
-    return vh.card('Patrones', '<ul class="insights">' + ins.map(i => '<li class="ins ' + i.dir + '">' + esc(i.text) + '</li>').join('') + '</ul>', { action: '<a class="link" href="#/mes">Más</a>', icon: 'pulse' });
+  /** Salud financiera + las recomendaciones más importantes. */
+  function healthTips() {
+    const sc = F.advisor.score(St);
+    const tips = F.advisor.tips(St);
+    return vh.section('Salud financiera', vh.healthBlock(sc, true) + vh.tipList(tips, 3), { action: '<a class="link" href="#/mes">Ver todo</a>' }) ;
   }
 
   function balanceSheet() {
@@ -146,18 +116,19 @@
       el.innerHTML = '<div class="page dash">' + welcome() + '</div>';
       return;
     }
+    const mc = F.advisor.monthClose(St);
     const recent = F.analytics.filterTransactions(St, {}).filter(t => t.date <= U.today()).slice(0, 8);
     el.innerHTML = '<div class="page dash">' +
-      pendingBlock() + hero() + vh.quickActions() + backupNudge() +
+      '<div class="dash-top">' + hero(mc) + '<div class="dash-quick">' + vh.quickActions() + vh.frequentRow() + '</div></div>' +
+      backupNudge() +
       '<div class="dash-grid">' +
-      '<div class="col">' + monthBlock() + categoriesBlock() + insightsBlock() + '</div>' +
-      '<div class="col">' + marginBlock() + upcomingBlock() + goalsBlock() +
-      vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
+      '<div class="col">' + pendingBlock() + monthPulse(mc) + vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
+      '<div class="col">' + healthTips() + upcomingBlock() + goalsBlock() + '</div>' +
       '</div>' + balanceSheet() + '</div>';
-    F.charts.mount(el.querySelector('[data-chart-spark]'), { type: 'spark', values: window.__heroSpark || [], color: 'var(--hero-accent)', height: 54 });
-    const es = A.expenseStats(St, U.currentMonthKey());
-    const donutEl = el.querySelector('[data-chart-donut]');
-    if (donutEl) F.charts.mount(donutEl, { type: 'donut', items: es.categories.map(c => ({ name: c.name, value: c.amount, color: c.color })), center: { label: 'Gastado', value: U.money(es.total, { compact: es.total >= 1e7 }) }, size: 150, legend: false });
+    vh.bindFrequent(el);
+    vh.mountPace(el.querySelector('[data-pace]'), mc, 180);
+    const g = el.querySelector('[data-gauge]');
+    if (g) F.charts.mount(g, { type: 'gauge', value: F.advisor.score(St).total, size: 96, stroke: 9, label: 'Salud financiera' });
   }
 
   F.views.inicio = { title: 'Inicio', render };

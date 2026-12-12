@@ -1,15 +1,15 @@
 {
   "name": "Finanzas personales",
   "short_name": "Finanzas",
-  "description": "Ingresos, gastos, ahorro, inversiones, deudas y patrimonio. Tus datos quedan solo en tu teléfono.",
+  "description": "Ingresos, gastos, ahorro, inversiones, deudas y patrimonio de tu hogar.",
   "lang": "es-CO",
   "id": "./",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#14202b",
-  "theme_color": "#14202b",
+  "background_color": "#0b0d10",
+  "theme_color": "#0b0d10",
   "categories": ["finance", "productivity"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
@@ -17,6 +17,14 @@
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Registrar gasto", "short_name": "Gasto", "url": "./index.html#/inicio?add=expense", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
-  ]
+    { "name": "Registrar gasto", "short_name": "Gasto", "url": "./index.html#/inicio?add=expense", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Registrar ingreso", "short_name": "Ingreso", "url": "./index.html#/inicio?add=income", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Transferir entre cuentas", "short_name": "Transferir", "url": "./index.html#/inicio?add=transfer", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Desde mensaje del banco", "short_name": "Desde SMS", "url": "./index.html#/inicio?add=sms", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ],
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
 }

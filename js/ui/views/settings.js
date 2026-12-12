@@ -248,6 +248,7 @@
         '<label class="field"><span class="lbl">Apariencia</span><select data-set="theme">' + ui.options({ auto: 'Automática (según el sistema)', light: 'Clara', dark: 'Oscura' }, st.theme || 'auto') + '</select></label>') +
       vh.card('Datos de ejemplo', '<p>Carga 12 meses de información ficticia para explorar gráficos, análisis y filtros. Se marcan como «demo» y se pueden eliminar sin afectar tus datos reales.</p><div class="btn-row">' +
         (St.hasDemo() ? '<button class="btn danger" data-act="remove-demo">Eliminar datos de ejemplo</button>' : '<button class="btn" data-act="load-demo">Cargar datos de ejemplo</button>') + '</div>') + '</div>' +
+      androidCard() +
       '<div class="grid-2">' + vh.card('Almacenamiento', '<div data-storage><p class="muted">Consultando…</p></div><table class="tbl compact"><tbody>' + counts.map(([k, n]) => '<tr><th>' + names[k] + '</th><td>' + U.plainNumber(n) + '</td></tr>').join('') + '</tbody></table>') +
       vh.card('Zona de cuidado', '<p>' + (St.adapter.kind === 'firestore' ? 'Elimina todos los datos de <b>tu cuenta</b> (en todos tus dispositivos).' : 'Elimina todos los datos de este navegador.') + ' Se descargará un respaldo antes de borrar.</p><button class="btn danger" data-wipe>Borrar todos los datos</button>', { cls: 'danger-zone' }) + '</div>' +
       '<p class="muted small center">Finanzas personales · formato de datos v' + S.SCHEMA_VERSION + ' · todo funciona localmente</p></div>';
@@ -264,6 +265,11 @@
     }));
     el.querySelector('[data-tpl]').addEventListener('click', () => ui.download('plantilla-movimientos.csv', IO.csvTemplate(), 'text/csv;charset=utf-8'));
     el.querySelector('[data-wipe]').addEventListener('click', wipeAll);
+    const cl = el.querySelector('[data-copy-link]');
+    if (cl) cl.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(el.querySelector('[data-auto-link]').textContent); ui.toast('Enlace copiado'); }
+      catch (_) { ui.toast('No se pudo copiar: selecciona el enlace y cópialo a mano.', { type: 'error' }); }
+    });
     bindDrive(el);
     if (F.account) F.account.bind(el);
     const info = await St.adapter.estimate();
@@ -275,6 +281,21 @@
       const pb = host.querySelector('[data-persist]');
       if (pb) pb.addEventListener('click', async () => { const ok = await St.adapter.requestPersistence(); ui.toast(ok ? 'Almacenamiento persistente concedido' : 'El navegador no lo concedió (suele concederse al instalar o usar la app con frecuencia).'); ajustes(el); });
     }
+  }
+
+  /** Accesos rápidos en Android: atajos del ícono, compartir mensajes y automatización. */
+  function androidCard() {
+    const base = location.protocol.startsWith('http') ? location.origin + location.pathname : 'https://tu-sitio/index.html';
+    const link = base + '#/inicio?sms=';
+    return vh.card('Accesos rápidos en Android',
+      '<ul class="steps">' +
+      '<li><strong>Atajos del ícono:</strong> instala la app y mantén presionado su ícono para elegir Gasto, Ingreso, Transferir o Desde SMS.</li>' +
+      '<li><strong>Compartir un mensaje:</strong> en un SMS o notificación de tu banco o billetera, toca <b>Compartir</b> y elige <b>Finanzas</b>. La app lee el valor, el comercio y la fecha y te deja el movimiento listo para guardar.</li>' +
+      '<li><strong>Pegar:</strong> copia el mensaje y toca <b>Desde SMS</b> en el inicio.</li>' +
+      '<li><strong>Automático (avanzado):</strong> con MacroDroid o Tasker, crea una regla «al recibir SMS de tu banco → abrir este enlace» y agrega al final el texto del mensaje codificado para URL:</li>' +
+      '</ul><p><code data-auto-link>' + esc(link) + '</code></p>' +
+      '<div class="btn-row"><button class="btn small" data-copy-link>' + ui.icon('file') + 'Copiar enlace</button></div>' +
+      '<p class="muted small">Android no permite que una app web cree widgets ni lea tus SMS por su cuenta: estos accesos son la forma segura de hacerlo. El texto solo se procesa en tu dispositivo.</p>', { icon: 'bolt' });
   }
 
   // ================================ MÁS ================================

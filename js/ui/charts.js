@@ -212,7 +212,22 @@
     el.innerHTML = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><path d="' + d + 'L' + x(vals.length - 1) + ' ' + H + 'L2 ' + H + 'Z" class="area" ' + fill(spec.color) + '/><path d="' + d + '" class="line" ' + stroke(spec.color) + '/><circle cx="' + x(vals.length - 1) + '" cy="' + y(vals[vals.length - 1]) + '" r="3" ' + fill(spec.color) + '/></svg>';
   }
 
-  const RENDERERS = { line: cartesian, bar: cartesian, donut, waterfall, spark };
+  // ----------------------------- GAUGE (puntaje 0–100) -----------------------------
+  function gauge(el, spec) {
+    const S = spec.size || 132, sw = spec.stroke || 11, r = (S - sw) / 2, cx = S / 2, cy = S / 2;
+    const v = spec.value === null || spec.value === undefined ? null : Math.max(0, Math.min(100, spec.value));
+    const start = Math.PI * 0.75, sweep = Math.PI * 1.5;
+    const pt = a => (cx + r * Math.cos(a)).toFixed(2) + ' ' + (cy + r * Math.sin(a)).toFixed(2);
+    const arc = (a0, a1) => 'M' + pt(a0) + 'A' + r + ' ' + r + ' 0 ' + (a1 - a0 > Math.PI ? 1 : 0) + ' 1 ' + pt(a1);
+    const color = v === null ? 'var(--muted-line)' : v >= 80 ? 'var(--income)' : v >= 60 ? 'var(--accent)' : v >= 40 ? 'var(--warn)' : 'var(--expense)';
+    let svg = '<svg width="' + S + '" height="' + S + '" viewBox="0 0 ' + S + ' ' + S + '" role="img" aria-label="' + esc((spec.label || 'Puntaje') + ': ' + (v === null ? 'sin datos' : Math.round(v) + ' de 100')) + '">';
+    svg += '<path d="' + arc(start, start + sweep) + '" style="fill:none;stroke:var(--surface-3);stroke-width:' + sw + ';stroke-linecap:round"/>';
+    if (v) svg += '<path d="' + arc(start, start + sweep * v / 100) + '" style="fill:none;stroke:' + color + ';stroke-width:' + sw + ';stroke-linecap:round"/>';
+    svg += '</svg>';
+    el.innerHTML = '<div class="gauge" style="width:' + S + 'px;height:' + S + 'px">' + svg + '<div class="gauge-c"><strong>' + (v === null ? '—' : Math.round(v)) + '</strong><span>' + esc(spec.caption || 'de 100') + '</span></div></div>';
+  }
+
+  const RENDERERS = { line: cartesian, bar: cartesian, donut, waterfall, spark, gauge };
 
   function mount(el, spec) {
     if (!el) return;

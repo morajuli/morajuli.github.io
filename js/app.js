@@ -43,7 +43,9 @@
     const tab = ANALYSIS.includes(name) ? 'mes' : ['inicio', 'movimientos'].includes(name) ? name : 'mas';
     document.querySelectorAll('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
     const v = F.views[name];
-    document.querySelector('.topbar-title').textContent = v ? v.title : '';
+    const tt = document.querySelector('.topbar-title');
+    if (name === 'inicio') tt.innerHTML = '<span class="greet">Hola</span><small class="greet-sub">' + esc(U.cap(U.monthLabel(U.currentMonthKey()))) + '</small>';
+    else tt.textContent = v ? v.title : '';
     document.title = (v && name !== 'inicio' ? v.title + ' · ' : '') + 'Finanzas personales';
   }
 
@@ -78,6 +80,12 @@
     const t = St.settings().theme || 'auto';
     if (t === 'auto') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', t);
+    // Color de la barra del sistema (Android) acorde al tema elegido
+    document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+      if (m.dataset.media === undefined) { m.dataset.media = m.getAttribute('media') || ''; m.dataset.content = m.getAttribute('content'); }
+      if (t === 'auto') { m.setAttribute('media', m.dataset.media); m.setAttribute('content', m.dataset.content); }
+      else { m.removeAttribute('media'); m.setAttribute('content', t === 'dark' ? '#0b0d10' : '#f4f5f7'); }
+    });
   }
 
   function updateBanners() {
@@ -128,6 +136,8 @@
       else if (a === 'import-backup') F.actions.importBackup();
       else if (a === 'export-backup') F.actions.exportBackup();
       else if (a === 'import-csv') F.actions.importCSV();
+      else if (a === 'paste-sms') smsFlow();
+      else if (a === 'calculator') F.calculator.open();
       return;
     }
     if (t.hasAttribute('data-confirm-rec')) {
@@ -159,6 +169,44 @@
       location.hash = '#/' + box.dataset.route + '?y=' + Math.min(Number(U.today().slice(0, 4)), cur + Number(t.getAttribute('data-year-step')));
     }
   }
+  // ---------------- Mensajes de bancos y billeteras ----------------
+  /** Abre el formulario con lo que se pudo leer del texto. Devuelve false si no hay monto. */
+  function openFromText(text) {
+    const r = F.bankText && F.bankText.toPreset(St, text);
+    if (!r) return false;
+    F.txForm.open({ type: r.preset.type, preset: r.preset });
+    ui.toast('Leído del mensaje: revisa los datos y guarda.', { timeout: 3500 });
+    return true;
+  }
+  /** Pegar un SMS o notificación: primero intenta el portapapeles, si no, pide pegarlo. */
+  async function smsFlow() {
+    let clip = '';
+    try { if (navigator.clipboard && navigator.clipboard.readText) clip = await navigator.clipboard.readText(); } catch (_) { /* sin permiso */ }
+    if (clip && openFromText(clip)) return;
+    const m = ui.modal({
+      title: 'Desde un mensaje del banco', size: 'small',
+      body: '<p class="form-intro">Copia el SMS o la notificación de tu banco o billetera (Bancolombia, Nequi, Davivienda…) y pégalo aquí. La app saca el valor, el comercio y la fecha. Nada sale de tu dispositivo.</p>' +
+        '<label class="field"><span class="lbl">Mensaje</span><textarea data-sms rows="5" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO…"></textarea></label><p class="field-error" data-sms-err hidden>No encontré un valor en ese texto. Revisa que incluya el monto.</p>',
+      footer: '<button type="button" class="btn ghost" data-close>Cancelar</button><button type="button" class="btn primary" data-sms-go>Continuar</button>'
+    });
+    const ta = m.el.querySelector('[data-sms]');
+    if (clip) ta.value = clip;
+    setTimeout(() => ta.focus(), 60);
+    m.el.querySelector('[data-sms-go]').addEventListener('click', () => {
+      const text = ta.value;
+      if (!F.bankText.parse(text)) { m.el.querySelector('[data-sms-err]').hidden = false; return; }
+      m.close();
+      setTimeout(() => openFromText(text), 220);
+    });
+  }
+  /** Texto compartido desde Android (?text=) o enviado por una app de automatización (#/inicio?sms=). */
+  function sharedText() {
+    const q = new URLSearchParams(location.search);
+    const parts = [q.get('title'), q.get('text'), q.get('url')].filter(Boolean);
+    if (parts.length) return parts.join(' ');
+    return current.params.sms || '';
+  }
+
   async function undoConfirm(tx) {
     await St.remove('transactions', tx.id);
     const r = St.get('recurring', tx.recurringId);
@@ -179,6 +227,7 @@
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
     if (document.querySelector('.modal-root')) return;
     if (e.key === 'n' || e.key === '+') { e.preventDefault(); F.txForm.open({ type: 'expense' }); }
+    if (e.key === 'c') { e.preventDefault(); F.calculator.open(); }
     if (e.key === '/') { e.preventDefault(); location.hash = '#/movimientos'; setTimeout(() => { const s = document.querySelector('[data-f="q"]'); if (s) s.focus(); }, 50); }
   }
 
@@ -252,7 +301,12 @@
     updateBanners();
     navigate();
     if (St.adapter.kind === 'firestore' && F.account) F.account.maybeMigrate();
-    if (current.params.add) { const t = current.params.add; history.replaceState(null, '', location.pathname + '#/' + current.name); F.txForm.open({ type: S.TX_TYPES[t] ? t : 'expense' }); }
+    const shared = sharedText();
+    if (shared) {
+      history.replaceState(null, '', location.pathname + '#/' + current.name);
+      if (!openFromText(shared)) ui.toast('No encontré un valor en el texto compartido.', { type: 'error', timeout: 5000 });
+    } else if (current.params.add === 'sms') { history.replaceState(null, '', location.pathname + '#/' + current.name); smsFlow(); }
+    else if (current.params.add) { const t = current.params.add; history.replaceState(null, '', location.pathname + '#/' + current.name); F.txForm.open({ type: S.TX_TYPES[t] ? t : 'expense' }); }
   }
 
   F.app = { start, applyTheme, render, navigate };

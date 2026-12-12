@@ -74,7 +74,8 @@
         '<select class="type-more' + (SECONDARY.includes(t) ? ' on' : '') + '" data-type-select aria-label="Otros tipos">' + '<option value="">Más…</option>' + SECONDARY.map(k => '<option value="' + k + '"' + (t === k ? ' selected' : '') + '>' + S.TX_TYPES[k].label + '</option>').join('') + '</select></div>';
       // Valor
       h += '<label class="amount-field t-' + S.TX_TYPES[t].color + '" data-field="amount"><span class="sym">' + esc(curSym) + '</span>' +
-        '<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(state.amount === '' ? '' : ui.amountValue(state.amount)) + '" aria-label="Valor"></label>';
+        '<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(state.amount === '' ? '' : ui.amountValue(state.amount)) + '" aria-label="Valor (admite operaciones: 45.000+12.500)">' +
+        '<button type="button" class="icon-btn calc-btn" data-calc aria-label="Abrir calculadora" title="Calculadora">' + ui.icon('calc') + '</button><span class="amt-preview" data-amt-preview></span></label>';
 
       // Categoría (ingreso / gasto)
       if (t === 'income' || t === 'expense') {
@@ -174,7 +175,7 @@
     function readInputs() {
       const fd = new FormData(form);
       const amt = form.querySelector('[name=amount]');
-      if (amt) state.amount = amt.value.trim() === '' ? '' : U.parseAmount(amt.value);
+      if (amt) { const v = amt.value.trim() === '' ? '' : U.parseAmount(amt.value); state.amount = v === '' || !Number.isFinite(v) ? v : U.roundToCurrency(v, (St.get('accounts', state.accountId) || {}).currency); }
       for (const k of ['description', 'notes', 'paymentMethod', 'goalId', 'investmentId', 'debtId', 'frequency', 'newDebtName', 'newDebtWho']) if (fd.has(k)) state[k] = fd.get(k);
       if (fd.has('date')) { const d = fd.get('date'); if (d) state.date = d; }
       if (fd.has('tags')) state.tags = U.parseTags(fd.get('tags'));
@@ -231,6 +232,11 @@
       dateInp.addEventListener('change', () => { readInputs(); render(); });
       form.querySelectorAll('[name=makeRecurring],[name=debtId],[name=investmentId]').forEach(el => el.addEventListener('change', () => { readInputs(); render(); }));
       form.querySelectorAll('[name=amount],[name=interestAmount]').forEach(el => el.addEventListener('input', () => { readInputs(); updateHints(); }));
+      const calcBtn = form.querySelector('[data-calc]');
+      if (calcBtn) calcBtn.addEventListener('click', (e) => {
+        e.preventDefault(); readInputs();
+        F.calculator.open({ value: Number.isFinite(state.amount) ? state.amount : '', onUse: v => { state.amount = U.roundToCurrency(v, (St.get('accounts', state.accountId) || {}).currency); render(); } });
+      });
       const ni = form.querySelector('[data-new-inv]');
       if (ni) ni.addEventListener('click', () => { readInputs(); F.forms.investment(null, inv => { state.investmentId = inv.id; render(); }); });
       const na = form.querySelector('[data-new-acc]');

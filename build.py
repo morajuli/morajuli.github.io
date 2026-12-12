@@ -15,7 +15,7 @@ print('ok', len(html) // 1024, 'KB')
 
 # --- PWA: actualiza versión y lista de archivos del service worker ---
 import hashlib
-files = ['index.html', 'manifest.webmanifest', 'css/styles.css'] + sorted(str(p.relative_to(root)) for p in (root / 'js').rglob('*.js')) + sorted(str(p.relative_to(root)) for p in (root / 'icons').glob('*.png'))
+files = ['index.html', 'manifest.webmanifest', 'css/styles.css'] + sorted(p.relative_to(root).as_posix() for p in (root / 'js').rglob('*.js')) + sorted(p.relative_to(root).as_posix() for p in (root / 'icons').glob('*.png'))
 digest = hashlib.sha1(b''.join((root / f).read_bytes() for f in files)).hexdigest()[:10]
 assets = ['./'] + ['./' + f for f in files]
 sw = (root / 'sw.js').read_text(encoding='utf-8')
