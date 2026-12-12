@@ -138,6 +138,7 @@
       else if (a === 'import-csv') F.actions.importCSV();
       else if (a === 'paste-sms') smsFlow();
       else if (a === 'calculator') F.calculator.open();
+      else if (a === 'import-statement') F.statementImport.open();
       return;
     }
     if (t.hasAttribute('data-confirm-rec')) {

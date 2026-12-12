@@ -85,7 +85,7 @@
 
   function render(el, params) {
     state = filtersFromParams(params || {});
-    el.innerHTML = '<div class="page">' + vh.pageHead('Movimientos', 'Todo tu histórico, desde el primer registro.', '<button class="btn primary desk-only" data-add-tx="expense">' + ui.icon('plus') + 'Registrar</button>') +
+    el.innerHTML = '<div class="page">' + vh.pageHead('Movimientos', 'Todo tu histórico, desde el primer registro.', '<button class="btn" data-act="import-statement">' + ui.icon('file') + 'Importar extracto</button><button class="btn primary desk-only" data-add-tx="expense">' + ui.icon('plus') + 'Registrar</button>') +
       '<div data-controls>' + controls(state) + '</div><div data-results>' + results(state) + '</div></div>';
     bind(el);
   }

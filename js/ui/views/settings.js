@@ -240,6 +240,8 @@
         '<p class="muted small">Al importar se valida el archivo y puedes elegir combinar (sin borrar nada) o reemplazar (con confirmación y respaldo automático previo).</p>', { icon: 'shield' }) +
       vh.card('Exportar a CSV', '<p>Para abrir en Excel o Google Sheets (separador «;», compatible con configuración regional en español).</p><div class="btn-row">' +
         '<button class="btn" data-csv="tx">Movimientos</button><button class="btn" data-csv="monthly">Resumen mensual</button><button class="btn" data-csv="zip">Todo (.zip)</button></div>' +
+        '<h3 class="h3">Importar extracto bancario (PDF)</h3><p class="muted small">Bancolombia, Nequi, Daviplata, Nu y otros: lee el PDF en este dispositivo, categoriza los movimientos, detecta duplicados y te muestra un informe antes de guardar.</p>' +
+        '<div class="btn-row"><button class="btn primary" data-act="import-statement">' + ui.icon('file') + 'Importar extracto PDF</button></div>' +
         '<h3 class="h3">Importar movimientos desde CSV</h3><p class="muted small">Columnas mínimas: fecha, valor, cuenta. Opcionales: tipo, categoría, subcategoría, descripción, etiquetas, notas… Si no hay columna «tipo», los valores negativos se toman como gastos.</p>' +
         '<div class="btn-row"><button class="btn" data-act="import-csv">' + ui.icon('upload') + 'Importar CSV</button><button class="btn ghost" data-tpl>Descargar plantilla</button></div>') + '</div>' +
       driveCard() +

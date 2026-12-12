@@ -943,4 +943,26 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 .amt-preview:empty { display: none; }
 .amt-preview.bad { color: var(--muted); font-weight: 500; }
 
+/* ---------------- Importar extracto ---------------- */
+.stmt-start, .stmt-review { display: flex; flex-direction: column; gap: 16px; }
+.stmt-loading { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 0; color: var(--muted); }
+.stmt-loading .ico { width: 34px; height: 34px; color: var(--accent-text); }
+.stmt-surface { background: var(--surface-2); border-radius: var(--r-lg); padding: 12px 14px; }
+.stmt-review .stats { background: var(--line); }
+.stmt-review .stat { background: var(--surface-2); }
+.stmt-review .tips { background: var(--surface-2) !important; }
+.stmt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--surface-2); border-radius: var(--r-lg); }
+.stmt-row { display: grid; grid-template-columns: 30px 1fr; gap: 8px; padding: 12px 14px 12px 10px; border-bottom: 1px solid var(--line); }
+.stmt-row:last-child { border-bottom: 0; }
+.stmt-row.off .stmt-main { opacity: .5; }
+.stmt-check { display: grid; place-items: start center; padding-top: 2px; cursor: pointer; }
+.stmt-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.stmt-top { display: flex; justify-content: space-between; gap: 10px; font-weight: 650; }
+.stmt-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stmt-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: .78rem; color: var(--muted); }
+.stmt-edit { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.stmt-edit select { width: auto; flex: 1 1 140px; min-height: 38px; padding: 6px 30px 6px 12px; font-size: .86rem; border-radius: 999px; background-color: var(--surface); }
+.stmt-raw { max-height: 260px; overflow: auto; font-size: .74rem; background: var(--surface-2); padding: 10px; border-radius: 12px; white-space: pre-wrap; }
+@media (min-width: 700px) { .modal.stmt-sheet { width: min(860px, 100%); } }
+
 [hidden] { display: none !important; }
