@@ -95,7 +95,7 @@
     for (const d of debts) {
       let due = U.today().slice(0, 8) + U.pad(Math.min(d.dueDay, U.daysInMonth(U.currentMonthKey())));
       if (due <= U.today()) { const nk = U.addMonthKey(U.currentMonthKey(), 1); due = nk + '-' + U.pad(Math.min(d.dueDay, U.daysInMonth(nk))); }
-      if (U.daysBetween(U.today(), due) <= 14) items.push({ date: due, name: 'Cuota ' + d.name, amount: d.monthlyPayment, type: 'debt_payment' });
+      if (U.daysBetween(U.today(), due) <= 14) items.push({ date: due, name: (d.kind === 'revolving' ? 'Pago ' : 'Cuota ') + d.name, amount: L.debtMonthlyDue(St, d, U.today()), type: 'debt_payment' });
     }
     if (!items.length) return '';
     items.sort((a, b) => a.date < b.date ? -1 : 1);

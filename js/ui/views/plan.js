@@ -148,7 +148,7 @@
       return '<ul class="cal-items">' + items.map(it => {
         if (it.kind === 'tx') return '<li>' + vh.txRow(it.tx) + '</li>';
         if (it.kind === 'sched') return '<li class="cal-sched"><span class="badge">' + (it.date <= U.today() ? 'Pendiente' : 'Programado') + '</span><span>' + esc(it.rule.name) + ' · ' + esc(S.TX_TYPES[it.rule.type].label) + '</span>' + ui.amt(it.rule.amount) + (it.date <= U.today() && it.date === it.rule.nextDate ? '<button class="btn small" data-confirm-rec="' + esc(it.rule.id) + '">Registrar</button>' : '') + '</li>';
-        if (it.kind === 'due') return '<li class="cal-sched"><span class="badge warn">Vence cuota</span><span>' + esc(it.debt.name) + '</span>' + ui.amt(it.debt.monthlyPayment || 0) + '</li>';
+        if (it.kind === 'due') return '<li class="cal-sched"><span class="badge warn">Vence cuota</span><span>' + esc(it.debt.name) + '</span>' + ui.amt(L.debtMonthlyDue(St, it.debt, U.today()) || U.num(it.debt.monthlyPayment)) + '</li>';
         return '<li class="cal-sched"><span class="badge">Meta</span><span>Fecha objetivo: ' + esc(it.goal.name) + '</span></li>';
       }).join('') + '</ul>';
     };

@@ -535,6 +535,13 @@ svg .slice { stroke: var(--surface); stroke-width: 2; }
 .inv-card.closed { opacity: .75; }
 .warn-note { font-size: .82rem; color: var(--ink-2); background: color-mix(in srgb, var(--warn) 14%, transparent); padding: 7px 11px; border-radius: 10px; margin: 0; }
 .debt-prog { display: flex; justify-content: space-between; font-size: .8rem; font-weight: 620; margin-top: -4px; }
+.rv-compare { display: flex; flex-direction: column; border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.rv-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 4px 10px; align-items: baseline; padding: 9px 12px; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.rv-row + .rv-row { border-top: 1px solid var(--line); }
+.rv-row em { font-style: normal; color: var(--muted); font-weight: 500; }
+.rv-l { display: flex; flex-direction: column; color: var(--muted); font-size: .74rem; }
+.rv-l b { color: var(--ink); font-size: .9rem; font-weight: 650; }
+.rv-save { grid-column: 1 / -1; color: var(--accent-text); font-weight: 650; font-size: .78rem; }
 .debt-sec h2 { margin: 6px 2px 10px; }
 .goal-pct { font-size: 1.5rem; font-weight: 760; letter-spacing: -.02em; }
 .goal-card.done .goal-pct { color: var(--income); }
@@ -1428,7 +1435,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   };
 
   const INVESTMENT_TYPES = { etf: 'ETF', stock: 'Acción', fund: 'Fondo', yield_account: 'Cuenta remunerada', cdt: 'CDT', crypto: 'Criptomonedas', other: 'Otro' };
-  const DEBT_KINDS = { credit_card: 'Tarjeta de crédito', consumer: 'Crédito de consumo', mortgage: 'Crédito hipotecario', vehicle: 'Crédito vehicular', student: 'Crédito educativo', personal: 'Préstamo personal', other: 'Otra' };
+  const DEBT_KINDS = { credit_card: 'Tarjeta de crédito', consumer: 'Crédito de consumo', revolving: 'Crédito rotativo (cupo)', mortgage: 'Crédito hipotecario', vehicle: 'Crédito vehicular', student: 'Crédito educativo', personal: 'Préstamo personal', other: 'Otra' };
   const GOAL_KINDS = { emergency: 'Fondo de emergencia', computer: 'Comprar computador', travel: 'Viaje', vehicle: 'Comprar vehículo', investment: 'Inversión', housing: 'Vivienda', education: 'Educación', custom: 'Meta personalizada' };
   const ASSET_KINDS = { property: 'Inmueble', vehicle: 'Vehículo', receivable: 'Cuenta por cobrar', valuables: 'Bienes de valor', other_asset: 'Otro activo', other_liability: 'Otro pasivo' };
 
@@ -1658,6 +1665,16 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     checkDate(e, 'startDate', d.startDate, true);
     checkDate(e, 'endDate', d.endDate, false);
     if (d.dueDay !== null && d.dueDay !== undefined && d.dueDay !== '' && (!Number.isInteger(d.dueDay) || d.dueDay < 1 || d.dueDay > 31)) e.dueDay = 'Día entre 1 y 31.';
+    if (d.kind === 'revolving') {
+      if (d.direction !== 'payable') e.kind = 'Un crédito rotativo es dinero que debes.';
+      checkAmount(e, 'creditLimit', d.creditLimit, { positive: true });
+      if (d.revolvingMode !== 'term' && d.revolvingMode !== 'percent') e.revolvingMode = 'Elige cómo se calcula el pago mínimo.';
+      else if (d.revolvingMode === 'term' && (!Number.isInteger(d.termMonths) || d.termMonths < 1 || d.termMonths > 120)) e.termMonths = 'Plazo entre 1 y 120 meses.';
+      else if (d.revolvingMode === 'percent') {
+        if (typeof d.minPaymentPct !== 'number' || !Number.isFinite(d.minPaymentPct) || d.minPaymentPct <= 0 || d.minPaymentPct > 100) e.minPaymentPct = 'Porcentaje entre 0,1 y 100.';
+        checkAmount(e, 'minPaymentFloor', d.minPaymentFloor || 0, {});
+      }
+    }
     return result(e);
   }
 
@@ -2677,6 +2694,73 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     res.payoffDate = U.addMonths(U.today(), months);
     return res;
   }
+  // ---------- Crédito rotativo (cupo de consumo) ----------
+  function monthlyRateOf(debt) { const ea = U.num(debt.interestRate); return ea > 0 ? Math.pow(1 + ea / 100, 1 / 12) - 1 : 0; }
+  /** Meses completos transcurridos entre dos fechas ISO. */
+  function fullMonths(a, b) {
+    const A = U.parseISO(a), B = U.parseISO(b);
+    let m = (B.getFullYear() - A.getFullYear()) * 12 + (B.getMonth() - A.getMonth());
+    if (B.getDate() < A.getDate()) m--;
+    return Math.max(0, m);
+  }
+  /**
+   * Plan de pago mínimo de un rotativo desde el saldo actual, sin nuevos usos.
+   *  · term:    cada uso se difiere a N meses; el abono a capital es la parte de cada uso
+   *             que vence ese mes (los usos se escalan al saldo real si se abonó de más).
+   *  · percent: abono a capital = % del saldo (con un mínimo en pesos) + intereses del mes.
+   */
+  function revolvingPlan(db, debt, date) {
+    date = date || U.today();
+    const r = monthlyRateOf(debt);
+    const balance = debtBalanceAt(db, debt, date);
+    const res = { mode: debt.revolvingMode === 'percent' ? 'percent' : 'term', balance, monthlyRate: r * 100, minimum: 0, interest: 0, capital: 0, months: 0, totalInterest: 0, payoffDate: date, finishes: true, schedule: [] };
+    if (balance <= 0) return res;
+    let capitalAt; // (mes j, saldo) → abono a capital
+    if (res.mode === 'term') {
+      const N = Math.max(1, Math.round(U.num(debt.termMonths) || 1));
+      const tranches = [];
+      if (debt.startDate && debt.startDate <= date && U.num(debt.openingBalance) > 0) tranches.push({ date: debt.startDate, amount: U.num(debt.openingBalance) });
+      for (const tx of sortedTx(db)) {
+        if (tx.date > date) break;
+        if (tx.debtId === debt.id && tx.type === 'loan_received') tranches.push({ date: tx.date, amount: tx.amount });
+      }
+      let parts = tranches.map(t => { const k = Math.min(N, fullMonths(t.date, date)); return { left: N - k, rem: t.amount * (N - k) / N }; }).filter(p => p.left > 0 && p.rem > 0);
+      const S = U.sum(parts, p => p.rem);
+      if (S <= 0) parts = [{ left: 1, rem: balance }];
+      const f = S > 0 ? balance / S : 1;
+      parts = parts.map(p => ({ left: p.left, per: p.rem * f / p.left }));
+      capitalAt = j => U.sum(parts, p => (p.left >= j ? p.per : 0));
+    } else {
+      const pct = Math.max(0, U.num(debt.minPaymentPct)) / 100, floor = Math.max(0, U.num(debt.minPaymentFloor));
+      capitalAt = (j, b) => { const c = Math.max(b * pct, floor); return c < 1 ? b : c; };
+    }
+    let b = balance, months = 0, interest = 0;
+    while (b > 0.5 && months < 600) {
+      const i = b * r, c = Math.min(b, capitalAt(months + 1, b));
+      if (c <= 0) break;
+      if (!months) { res.interest = U.round2(i); res.capital = U.round2(c); res.minimum = U.round2(i + c); }
+      interest += i; b -= c; months++;
+      if (res.schedule.length < 600) res.schedule.push({ month: months, interest: U.round2(i), principal: U.round2(c), balance: U.round2(Math.max(b, 0)) });
+    }
+    res.finishes = b <= 0.5;
+    res.months = res.finishes ? months : null;
+    res.totalInterest = U.round2(interest);
+    res.payoffDate = res.finishes ? U.addMonths(date, months) : null;
+    return res;
+  }
+  /** Cuota fija para saldar `balance` en `months` meses a la tasa mensual `r` (fracción). */
+  function paymentToFinish(balance, r, months) {
+    if (balance <= 0) return 0;
+    return U.round2(r > 0 ? balance * r / (1 - Math.pow(1 + r, -months)) : balance / months);
+  }
+  /** Lo que se paga al mes por una deuda activa: la cuota registrada o, en un rotativo, al menos el mínimo. */
+  function debtMonthlyDue(db, debt, date) {
+    date = date || U.today();
+    if (debt.direction !== 'payable' || debt.archived || debtBalanceAt(db, debt, date) <= 0) return 0;
+    if (debt.kind === 'revolving') return Math.max(U.num(debt.monthlyPayment), revolvingPlan(db, debt, date).minimum);
+    return U.num(debt.monthlyPayment);
+  }
+
   function debtSummary(db, debt, date) {
     date = date || U.today();
     let paid = 0, interestPaid = 0, payments = 0, disbursed = 0;
@@ -2689,10 +2773,25 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const reference = Math.max(U.num(debt.principal), U.num(debt.openingBalance) + disbursed);
     const progress = reference > 0 ? U.clamp((1 - balance / reference) * 100, 0, 100) : (balance === 0 ? 100 : 0);
     const am = debt.direction === 'payable' ? amortization(balance, U.num(debt.interestRate), U.num(debt.monthlyPayment)) : null;
-    return {
+    const out = {
       id: debt.id, name: debt.name, direction: debt.direction, balance, paid: U.round2(paid), interestPaid: U.round2(interestPaid),
-      principalPaid: U.round2(paid - interestPaid), payments, disbursed: U.round2(disbursed), reference: U.round2(reference), progress, amortization: am
+      principalPaid: U.round2(paid - interestPaid), payments, disbursed: U.round2(disbursed), reference: U.round2(reference), progress, amortization: am, revolving: null
     };
+    if (debt.kind === 'revolving' && debt.direction === 'payable') {
+      const limit = U.num(debt.creditLimit), r = monthlyRateOf(debt);
+      const min = revolvingPlan(db, debt, date);
+      const planned = U.num(debt.monthlyPayment) > min.minimum && balance > 0 ? amortization(balance, U.num(debt.interestRate), U.num(debt.monthlyPayment)) : null;
+      const p12 = paymentToFinish(balance, r, 12);
+      out.revolving = {
+        limit, used: balance, available: U.round2(Math.max(0, limit - balance)), over: U.round2(Math.max(0, balance - limit)),
+        utilization: limit > 0 ? balance / limit * 100 : null, minimum: min, planned,
+        in12: balance > 0 ? { payment: p12, totalInterest: U.round2(p12 * 12 - balance) } : null
+      };
+      out.progress = limit > 0 ? U.clamp(balance / limit * 100, 0, 100) : 0;
+      // Intereses por pagar: según el plan que de verdad se sigue (cuota propia si supera el mínimo).
+      out.amortization = planned || { months: min.months, totalInterest: min.totalInterest, payoffDate: min.payoffDate, coversInterest: min.finishes, monthlyRate: min.monthlyRate, schedule: min.schedule };
+    }
+    return out;
   }
 
   // ---------- Activos/pasivos manuales ----------
@@ -2812,7 +2911,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     cached, invalidate, accountEffects, debtEffect, investmentEffect, interestOf, flowItems, inBase, sortedTx,
     accountBalancesAt, accountBalance, accountPurpose, accountsWithBalance,
     investmentValueAt, investmentSummary, portfolioSummary, sortedValuations,
-    debtBalanceAt, debtSummary, amortization, assetValueAt, netWorthAt, firstDataMonth, goalProgress
+    debtBalanceAt, debtSummary, amortization, revolvingPlan, paymentToFinish, debtMonthlyDue, assetValueAt, netWorthAt, firstDataMonth, goalProgress
   };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
@@ -3392,7 +3491,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const b = basis || { income: curM.income, expense: curM.expense, investment: curM.investment, fixed: curM.fixed, variable: curM.variable, months: 0 };
     const nw = L.netWorthAt(db, U.today());
     const debtsList = db.all('debts').filter(d => d.direction === 'payable');
-    const monthlyDebtPayments = U.sum(debtsList, d => L.debtBalanceAt(db, d, U.today()) > 0 ? U.num(d.monthlyPayment) : 0);
+    const monthlyDebtPayments = U.sum(debtsList, d => L.debtMonthlyDue(db, d, U.today()));
     const ef = emergencyFund(db);
     const avgExp = av6.months ? av6.expense : b.expense;
     const nw12 = L.netWorthAt(db, U.addMonths(U.today(), -12)).netWorth;
@@ -3750,6 +3849,16 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     }
     const dti = m('dti');
     if (dti !== null && dti > 30) out.push({ level: dti > 40 ? 'alert' : 'warn', icon: 'debt', title: 'Las cuotas se llevan el ' + U.pct(dti, 0) + ' de tu ingreso', text: 'Lo sano es menos del 30 %. Prioriza abonar a la deuda con mayor tasa de interés y evita nuevos créditos de consumo hasta bajar de ese nivel.', impact: 0, route: 'deudas' });
+    for (const d of db.all('debts')) {
+      if (d.kind !== 'revolving' || d.direction !== 'payable' || d.archived) continue;
+      const sm = L.debtSummary(db, d, U.today()), rv = sm.revolving;
+      if (!rv || sm.balance <= 0) continue;
+      if (rv.utilization !== null && rv.utilization >= 70) out.push({ level: rv.utilization >= 90 ? 'alert' : 'warn', icon: 'debt', title: d.name + ': usas el ' + U.pct(rv.utilization, 0) + ' del cupo', text: 'Te quedan ' + money(rv.available) + ' disponibles. Usar más del 30% del cupo afecta tu puntaje en centrales de riesgo; evita nuevos usos hasta bajarlo.', impact: 0, route: 'deudas' });
+      const mn = rv.minimum, best = rv.planned || (rv.in12 && { totalInterest: rv.in12.totalInterest, months: 12 });
+      if (!rv.planned && rv.in12 && (mn.months === null || mn.months > 18) && mn.totalInterest - rv.in12.totalInterest >= Math.max(sm.balance * 0.1, 1)) {
+        out.push({ level: 'tip', icon: 'debt', title: 'Pagar solo el mínimo de ' + d.name + ' te cuesta ' + money(mn.totalInterest) + ' en intereses', text: (mn.months === null ? 'Con el mínimo no terminas de pagarlo nunca. ' : 'Con el mínimo tardas ' + mn.months + ' meses. ') + 'Pagando ' + money(rv.in12.payment) + ' al mes sales en 12 meses y ahorras ' + money(mn.totalInterest - best.totalInterest) + '.', impact: (mn.totalInterest - best.totalInterest) / 12, route: 'deudas' });
+      }
+    }
     if (r.wants.pct !== null && r.wants.pct > 35) out.push({ level: 'tip', icon: 'pie', title: 'Gustos en ' + U.pct(r.wants.pct, 0) + ' del ingreso', text: 'La regla 50/30/20 sugiere 30 %. Bajar a ese nivel libera ' + money((r.wants.pct - 30) / 100 * r.income) + ' al mes para ahorro o deudas.', impact: (r.wants.pct - 30) / 100 * r.income, route: 'gastos' });
     const se = smallExpenses(db, key);
     if (se.count >= 8) out.push({ level: 'tip', icon: 'coins', title: 'Gastos hormiga: ' + se.count + ' compras pequeñas', text: 'Compras de hasta ' + money(se.limit) + ' suman ' + money(se.total) + ' este mes. Recortar la mitad equivale a ' + money(se.total / 2 * 12) + ' al año.', impact: se.total / 2, route: 'movimientos' });
@@ -4170,6 +4279,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
     // ---------- Deudas ----------
     const loan = { id: 'demo_debt_libre', name: 'Crédito libre inversión', counterparty: 'Banco de Bogotá', direction: 'payable', kind: 'consumer', principal: 8000000, openingBalance: 6400000, interestRate: 24, monthlyPayment: 420000, startDate: start, endDate: U.addMonths(start, 20), dueDay: 15, notes: '', ...demo };
+    const rot = { id: 'demo_debt_rotativo', name: 'Rotativo Bancolombia', counterparty: 'Bancolombia', direction: 'payable', kind: 'revolving', creditLimit: 5000000, principal: 5000000, openingBalance: 3900000, interestRate: 26.5, monthlyPayment: 0, revolvingMode: 'term', termMonths: 36, minPaymentPct: null, minPaymentFloor: null, startDate: U.addMonths(T, -2), endDate: null, dueDay: 20, notes: '', ...demo };
     const lent = { id: 'demo_debt_andres', name: 'Préstamo a Andrés', counterparty: 'Andrés', direction: 'receivable', kind: 'personal', principal: 500000, openingBalance: 0, interestRate: 0, monthlyPayment: 0, startDate: start, endDate: null, dueDay: null, notes: 'Me paga en cuotas', ...demo };
 
     // ---------- Metas ----------
@@ -4353,7 +4463,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
     return {
       accounts, transactions: txs, recurring: rules, budgets, goals,
-      investments: [etf, cdt, btc], debts: [loan, lent], assets, categories: [], settings: []
+      investments: [etf, cdt, btc], debts: [loan, rot, lent], assets, categories: [], settings: []
     };
   }
 
@@ -5616,8 +5726,10 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     function fieldHTML(f) {
       if (f.show && !f.show(values)) return '';
       const v = values[f.name];
-      const hint = f.hint ? '<span class="hint">' + (typeof f.hint === 'function' ? f.hint(values) : esc(f.hint)) + '</span>' : '';
-      const lbl = '<span class="lbl">' + esc(f.label) + (f.optional ? ' <em>opcional</em>' : '') + '</span>';
+      const hintText = typeof f.hint === 'function' ? f.hint(values) : (f.hint ? esc(f.hint) : '');
+      const hint = hintText ? '<span class="hint">' + hintText + '</span>' : '';
+      const label = typeof f.label === 'function' ? f.label(values) : f.label;
+      const lbl = '<span class="lbl">' + esc(label) + (f.optional ? ' <em>opcional</em>' : '') + '</span>';
       let input;
       switch (f.type) {
         case 'amount': input = '<input name="' + f.name + '" inputmode="decimal" autocomplete="off" value="' + esc(v === undefined || v === null || v === '' ? '' : ui.amountValue(v)) + '" placeholder="0" data-amount>'; break;
@@ -5626,7 +5738,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         case 'number': input = '<input type="number" name="' + f.name + '" value="' + esc(v === undefined || v === null ? '' : v) + '" step="' + (f.step || 'any') + '" min="' + (f.min !== undefined ? f.min : '') + '" max="' + (f.max !== undefined ? f.max : '') + '" inputmode="decimal">'; break;
         case 'textarea': input = '<textarea name="' + f.name + '" rows="2" maxlength="' + (f.max || 1000) + '">' + esc(v || '') + '</textarea>'; break;
         case 'color': input = '<input type="color" name="' + f.name + '" value="' + esc(v || '#5b7083') + '">'; break;
-        case 'checkbox': return '<label class="switch" data-field="' + f.name + '"><input type="checkbox" name="' + f.name + '"' + (v ? ' checked' : '') + '><span>' + esc(f.label) + '</span></label>' + hint;
+        case 'checkbox': return '<label class="switch" data-field="' + f.name + '"><input type="checkbox" name="' + f.name + '"' + (v ? ' checked' : '') + '><span>' + esc(label) + '</span></label>' + hint;
         default: input = '<input name="' + f.name + '" value="' + esc(v === undefined || v === null ? '' : v) + '" maxlength="' + (f.max || 60) + '" autocomplete="off"' + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') + '>';
       }
       return '<label class="field' + (f.wide ? ' wide' : '') + '" data-field="' + f.name + '">' + lbl + input + hint + '</label>';
@@ -5856,25 +5968,34 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   }
 
   // ------------------------- Deuda / préstamo -------------------------
+  const REVOLVING_MODES = { term: 'Cada uso se difiere a un plazo fijo', percent: 'Un % del saldo total cada mes' };
   function debt(d, direction, onDone) {
     const isNew = !d;
     const dir = d ? d.direction : (direction || 'payable');
     const v = d ? Object.assign({}, d) : { direction: dir, kind: dir === 'receivable' ? 'personal' : 'consumer', startDate: U.today(), openingBalance: '', principal: '', interestRate: '', monthlyPayment: '' };
     const receivable = dir === 'receivable';
+    const rv = vals => !receivable && vals.kind === 'revolving';
+    if (!v.revolvingMode) v.revolvingMode = 'term';
+    if (v.termMonths === undefined || v.termMonths === null) v.termMonths = 36;
     return entityForm({
       title: isNew ? (receivable ? 'Dinero que me deben' : 'Nueva deuda') : 'Editar ' + (receivable ? 'préstamo' : 'deuda'), values: v,
       intro: isNew ? (receivable ? 'Registra un préstamo que hiciste. Si el dinero sale hoy de una de tus cuentas, mejor usa el movimiento «Préstamo entregado».' : 'Registra una deuda existente con su saldo de hoy. Los pagos futuros regístralos como «Pago de deuda» para que el saldo baje solo.') : '',
       fields: [
         { name: 'name', label: 'Nombre', placeholder: receivable ? 'Ej. Préstamo a Andrés' : 'Ej. Tarjeta Visa, Crédito vehículo' },
         { name: 'counterparty', label: receivable ? 'Persona' : 'Acreedor', optional: true },
-        { name: 'kind', label: 'Tipo', type: 'select', options: S.DEBT_KINDS },
-        { name: 'principal', label: receivable ? 'Valor prestado' : 'Capital inicial (monto original)', type: 'amount', emptyAs: 0 },
-        { name: 'openingBalance', label: 'Saldo pendiente a la fecha de registro', type: 'amount', emptyAs: 0, hint: 'Lo que falta por pagar hoy (o en la fecha de abajo).' },
+        { name: 'kind', label: 'Tipo', type: 'select', options: receivable ? Object.fromEntries(Object.entries(S.DEBT_KINDS).filter(([k]) => k !== 'revolving')) : S.DEBT_KINDS },
+        { name: 'creditLimit', label: 'Cupo aprobado', type: 'amount', show: rv, hint: 'El total que el banco te deja usar.' },
+        { name: 'principal', label: receivable ? 'Valor prestado' : 'Capital inicial (monto original)', type: 'amount', emptyAs: 0, show: vals => !rv(vals) },
+        { name: 'openingBalance', label: vals => rv(vals) ? 'Saldo usado hoy' : 'Saldo pendiente a la fecha de registro', type: 'amount', emptyAs: 0, hint: vals => rv(vals) ? 'Lo que debes hoy del cupo. Cada nuevo uso regístralo con «Usar cupo».' : 'Lo que falta por pagar hoy (o en la fecha de abajo).' },
         { name: 'startDate', label: 'Fecha del saldo', type: 'date' },
         { name: 'interestRate', label: 'Tasa de interés (% efectivo anual)', type: 'number', step: '0.01', min: 0, max: 1000, optional: true, show: () => !receivable, hint: 'Ej. 24 para 24% EA. Se usa para estimar intereses.' },
-        { name: 'monthlyPayment', label: 'Cuota mensual', type: 'amount', emptyAs: 0, optional: true },
+        { name: 'revolvingMode', label: 'Cómo se calcula el pago mínimo', type: 'select', options: REVOLVING_MODES, show: rv },
+        { name: 'termMonths', label: 'Plazo de cada uso (meses)', type: 'number', min: 1, max: 120, step: 1, show: vals => rv(vals) && vals.revolvingMode !== 'percent', hint: 'Ej. 36. Cada uso se paga en ese número de cuotas a capital, más intereses sobre el saldo.' },
+        { name: 'minPaymentPct', label: 'Abono mínimo a capital (% del saldo)', type: 'number', min: 0.1, max: 100, step: '0.1', show: vals => rv(vals) && vals.revolvingMode === 'percent', hint: 'Ej. 3. Cada mes pagas ese % del saldo más los intereses.' },
+        { name: 'minPaymentFloor', label: 'Pago mínimo en pesos', type: 'amount', emptyAs: 0, optional: true, show: vals => rv(vals) && vals.revolvingMode === 'percent', hint: 'Si el banco cobra un mínimo fijo cuando el saldo es bajo.' },
+        { name: 'monthlyPayment', label: vals => rv(vals) ? 'Lo que planeas pagar al mes' : 'Cuota mensual', type: 'amount', emptyAs: 0, optional: true, hint: vals => rv(vals) ? 'Opcional. Si es mayor que el mínimo, verás cuánto ahorras en intereses.' : '' },
         { name: 'dueDay', label: 'Día de pago', type: 'number', min: 1, max: 31, step: 1, optional: true },
-        { name: 'endDate', label: 'Fecha estimada de finalización', type: 'date', optional: true },
+        { name: 'endDate', label: 'Fecha estimada de finalización', type: 'date', optional: true, show: vals => !rv(vals) },
         { name: 'notes', label: 'Notas', type: 'textarea', optional: true },
         { name: 'archived', label: 'Archivada', type: 'checkbox', show: () => !isNew }
       ],
@@ -5884,7 +6005,15 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         rec.interestRate = vals.interestRate === null || vals.interestRate === '' || vals.interestRate === undefined ? 0 : vals.interestRate;
         rec.dueDay = vals.dueDay === null || vals.dueDay === '' ? null : vals.dueDay;
         rec.endDate = vals.endDate || null;
-        if (!rec.principal && rec.openingBalance) rec.principal = rec.openingBalance;
+        if (rec.kind === 'revolving') {
+          rec.principal = U.num(rec.creditLimit);
+          rec.endDate = null;
+          if (rec.revolvingMode === 'percent') { rec.termMonths = null; rec.minPaymentFloor = U.num(rec.minPaymentFloor); }
+          else { rec.minPaymentPct = null; rec.minPaymentFloor = null; }
+        } else {
+          for (const k of ['creditLimit', 'revolvingMode', 'termMonths', 'minPaymentPct', 'minPaymentFloor']) delete rec[k];
+          if (!rec.principal && rec.openingBalance) rec.principal = rec.openingBalance;
+        }
         return St.save('debts', rec);
       },
       onDone,
@@ -6959,7 +7088,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     for (const d of debts) {
       let due = U.today().slice(0, 8) + U.pad(Math.min(d.dueDay, U.daysInMonth(U.currentMonthKey())));
       if (due <= U.today()) { const nk = U.addMonthKey(U.currentMonthKey(), 1); due = nk + '-' + U.pad(Math.min(d.dueDay, U.daysInMonth(nk))); }
-      if (U.daysBetween(U.today(), due) <= 14) items.push({ date: due, name: 'Cuota ' + d.name, amount: d.monthlyPayment, type: 'debt_payment' });
+      if (U.daysBetween(U.today(), due) <= 14) items.push({ date: due, name: (d.kind === 'revolving' ? 'Pago ' : 'Cuota ') + d.name, amount: L.debtMonthlyDue(St, d, U.today()), type: 'debt_payment' });
     }
     if (!items.length) return '';
     items.sort((a, b) => a.date < b.date ? -1 : 1);
@@ -7665,7 +7794,34 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const owe = sums.filter(s => s.direction === 'payable' && !s.debt.archived), owed = sums.filter(s => s.direction === 'receivable' && !s.debt.archived);
     const archived = sums.filter(s => s.debt.archived);
     const nw = L.netWorthAt(St, U.today());
+    const span = n => n === null ? 'más de 50 años' : n <= 1 ? n + ' mes' : n < 48 ? n + ' meses' : U.plainNumber(n / 12, 1) + ' años';
+    const revolvingCard = s => {
+      const d = s.debt, rv = s.revolving, mn = rv.minimum, u = rv.utilization;
+      const state = s.balance === 0 ? 'done' : u >= 90 ? 'danger' : u >= 70 ? 'warn' : '';
+      const notes = [];
+      if (rv.over > 0) notes.push('Te pasaste del cupo por ' + esc(U.money(rv.over)) + '. El banco puede cobrar una penalidad o bloquear nuevos usos.');
+      else if (u !== null && u >= 70) notes.push('Usas el ' + U.pct(u, 0) + ' del cupo. Por encima del 70% afecta tu puntaje en centrales de riesgo; intenta bajarlo del 30%.');
+      if (s.balance > 0 && !d.interestRate) notes.push('Agrega la tasa de interés para calcular intereses y pago mínimo reales.');
+      const row = (label, payment, plan, extra) => '<div class="rv-row"><span class="rv-l">' + label + '<b>' + esc(U.money(payment)) + '<em>/mes</em></b></span><span>' + esc(span(plan.months)) + '</span><span>' + esc(U.money(plan.totalInterest)) + '<em> intereses</em></span>' + (extra ? '<span class="rv-save">' + extra + '</span>' : '') + '</div>';
+      let compare = '';
+      if (s.balance > 0) {
+        compare = row('Pago mínimo', mn.minimum, mn);
+        if (rv.planned) compare += row('Tu pago', d.monthlyPayment, rv.planned, mn.totalInterest > rv.planned.totalInterest ? 'Ahorras ' + esc(U.money(mn.totalInterest - rv.planned.totalInterest)) : '');
+        else if (rv.in12 && (mn.months === null || mn.months > 12)) compare += row('Salir en 12 meses', rv.in12.payment, { months: 12, totalInterest: rv.in12.totalInterest }, mn.totalInterest > rv.in12.totalInterest ? 'Ahorras ' + esc(U.money(mn.totalInterest - rv.in12.totalInterest)) : '');
+        if (d.monthlyPayment && !rv.planned) notes.push('Lo que planeas pagar (' + esc(U.money(d.monthlyPayment)) + ') es menor o igual al pago mínimo de este mes.');
+        compare = '<div class="rv-compare">' + compare + '</div>';
+      }
+      const how = d.revolvingMode === 'percent' ? U.plainNumber(d.minPaymentPct, 1) + '% del saldo + intereses' : 'cada uso a ' + d.termMonths + ' meses';
+      return '<article class="debt-card"><header><div><h3>' + esc(d.name) + '</h3><span class="muted small">' + esc(S.DEBT_KINDS[d.kind]) + (d.counterparty ? ' · ' + esc(d.counterparty) : '') + (d.dueDay ? ' · paga el ' + d.dueDay : '') + '</span></div><div class="right">' + ui.amt(s.balance) + '<span class="muted small">usado</span></div></header>' +
+        ui.progress(s.progress, state) + '<div class="debt-prog"><span>' + (u === null ? '—' : U.pct(u, 0)) + ' del cupo</span><span class="muted">disponible ' + esc(U.money(rv.available)) + '</span></div>' +
+        '<dl class="acc-meta"><div><dt>Cupo</dt><dd>' + esc(U.money(rv.limit)) + '</dd></div><div><dt>Tasa</dt><dd>' + (d.interestRate ? U.pct(d.interestRate, 2) + ' EA' : '—') + '</dd></div>' +
+        '<div><dt>Pago mínimo este mes</dt><dd>' + (s.balance > 0 ? esc(U.money(mn.minimum)) : '—') + '</dd></div><div><dt>Intereses del mes</dt><dd>' + (s.balance > 0 ? esc(U.money(mn.interest)) : '—') + '</dd></div>' +
+        '<div><dt>Mínimo</dt><dd>' + esc(how) + '</dd></div><div><dt>Intereses pagados</dt><dd>' + esc(U.money(s.interestPaid)) + '</dd></div></dl>' +
+        notes.map(n => '<p class="warn-note">' + n + '</p>').join('') + compare +
+        '<div class="acc-actions"><button class="btn small primary" data-debt-pay="' + esc(d.id) + '">Registrar pago</button><button class="btn small ghost" data-debt-more="' + esc(d.id) + '">Usar cupo</button><a class="btn small ghost" href="#/movimientos?q=' + encodeURIComponent(d.name) + '">Movimientos</a><button class="btn small ghost" data-debt-edit="' + esc(d.id) + '" aria-label="Editar">' + ui.icon('edit') + '</button></div></article>';
+    };
     const card = s => {
+      if (s.revolving) return revolvingCard(s);
       const d = s.debt, am = s.amortization;
       let amHTML = '';
       if (s.direction === 'payable' && s.balance > 0) {
@@ -7693,11 +7849,18 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       const d = St.get('debts', b.dataset.debtPay);
       const bal = L.debtBalanceAt(St, d, U.today());
       const est = d.direction === 'payable' && d.interestRate ? Math.round(bal * (Math.pow(1 + d.interestRate / 100, 1 / 12) - 1)) : 0;
+      if (d.kind === 'revolving' && d.direction === 'payable') {
+        const plan = L.revolvingPlan(St, d, U.today());
+        const amount = Math.min(Math.max(U.num(d.monthlyPayment), plan.minimum), U.round2(bal + plan.interest));
+        return F.txForm.open({ type: 'debt_payment', preset: { debtId: d.id, amount: amount || '', interestAmount: Math.round(plan.interest) || '', description: 'Pago ' + d.name } });
+      }
       F.txForm.open({ type: 'debt_payment', preset: { debtId: d.id, amount: d.monthlyPayment ? Math.min(d.monthlyPayment, U.round2(bal + est)) : '', interestAmount: est || '', description: (d.direction === 'payable' ? 'Pago ' : 'Abono ') + d.name } });
     }));
     el.querySelectorAll('[data-debt-more]').forEach(b => b.addEventListener('click', () => {
       const d = St.get('debts', b.dataset.debtMore);
-      F.txForm.open({ type: d.direction === 'payable' ? 'loan_received' : 'loan_given', preset: { debtId: d.id } });
+      const preset = { debtId: d.id };
+      if (d.kind === 'revolving') preset.description = 'Uso de cupo ' + d.name;
+      F.txForm.open({ type: d.direction === 'payable' ? 'loan_received' : 'loan_given', preset });
     }));
   }
 
@@ -7862,7 +8025,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       return '<ul class="cal-items">' + items.map(it => {
         if (it.kind === 'tx') return '<li>' + vh.txRow(it.tx) + '</li>';
         if (it.kind === 'sched') return '<li class="cal-sched"><span class="badge">' + (it.date <= U.today() ? 'Pendiente' : 'Programado') + '</span><span>' + esc(it.rule.name) + ' · ' + esc(S.TX_TYPES[it.rule.type].label) + '</span>' + ui.amt(it.rule.amount) + (it.date <= U.today() && it.date === it.rule.nextDate ? '<button class="btn small" data-confirm-rec="' + esc(it.rule.id) + '">Registrar</button>' : '') + '</li>';
-        if (it.kind === 'due') return '<li class="cal-sched"><span class="badge warn">Vence cuota</span><span>' + esc(it.debt.name) + '</span>' + ui.amt(it.debt.monthlyPayment || 0) + '</li>';
+        if (it.kind === 'due') return '<li class="cal-sched"><span class="badge warn">Vence cuota</span><span>' + esc(it.debt.name) + '</span>' + ui.amt(L.debtMonthlyDue(St, it.debt, U.today()) || U.num(it.debt.monthlyPayment)) + '</li>';
         return '<li class="cal-sched"><span class="badge">Meta</span><span>Fecha objetivo: ' + esc(it.goal.name) + '</span></li>';
       }).join('') + '</ul>';
     };

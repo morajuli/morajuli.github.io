@@ -515,6 +515,13 @@ svg .slice { stroke: var(--surface); stroke-width: 2; }
 .inv-card.closed { opacity: .75; }
 .warn-note { font-size: .82rem; color: var(--ink-2); background: color-mix(in srgb, var(--warn) 14%, transparent); padding: 7px 11px; border-radius: 10px; margin: 0; }
 .debt-prog { display: flex; justify-content: space-between; font-size: .8rem; font-weight: 620; margin-top: -4px; }
+.rv-compare { display: flex; flex-direction: column; border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.rv-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 4px 10px; align-items: baseline; padding: 9px 12px; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.rv-row + .rv-row { border-top: 1px solid var(--line); }
+.rv-row em { font-style: normal; color: var(--muted); font-weight: 500; }
+.rv-l { display: flex; flex-direction: column; color: var(--muted); font-size: .74rem; }
+.rv-l b { color: var(--ink); font-size: .9rem; font-weight: 650; }
+.rv-save { grid-column: 1 / -1; color: var(--accent-text); font-weight: 650; font-size: .78rem; }
 .debt-sec h2 { margin: 6px 2px 10px; }
 .goal-pct { font-size: 1.5rem; font-weight: 760; letter-spacing: -.02em; }
 .goal-card.done .goal-pct { color: var(--income); }

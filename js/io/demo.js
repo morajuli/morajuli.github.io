@@ -49,6 +49,7 @@
 
     // ---------- Deudas ----------
     const loan = { id: 'demo_debt_libre', name: 'Crédito libre inversión', counterparty: 'Banco de Bogotá', direction: 'payable', kind: 'consumer', principal: 8000000, openingBalance: 6400000, interestRate: 24, monthlyPayment: 420000, startDate: start, endDate: U.addMonths(start, 20), dueDay: 15, notes: '', ...demo };
+    const rot = { id: 'demo_debt_rotativo', name: 'Rotativo Bancolombia', counterparty: 'Bancolombia', direction: 'payable', kind: 'revolving', creditLimit: 5000000, principal: 5000000, openingBalance: 3900000, interestRate: 26.5, monthlyPayment: 0, revolvingMode: 'term', termMonths: 36, minPaymentPct: null, minPaymentFloor: null, startDate: U.addMonths(T, -2), endDate: null, dueDay: 20, notes: '', ...demo };
     const lent = { id: 'demo_debt_andres', name: 'Préstamo a Andrés', counterparty: 'Andrés', direction: 'receivable', kind: 'personal', principal: 500000, openingBalance: 0, interestRate: 0, monthlyPayment: 0, startDate: start, endDate: null, dueDay: null, notes: 'Me paga en cuotas', ...demo };
 
     // ---------- Metas ----------
@@ -232,7 +233,7 @@
 
     return {
       accounts, transactions: txs, recurring: rules, budgets, goals,
-      investments: [etf, cdt, btc], debts: [loan, lent], assets, categories: [], settings: []
+      investments: [etf, cdt, btc], debts: [loan, rot, lent], assets, categories: [], settings: []
     };
   }
 

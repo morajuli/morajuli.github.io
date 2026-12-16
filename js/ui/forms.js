@@ -22,8 +22,10 @@
     function fieldHTML(f) {
       if (f.show && !f.show(values)) return '';
       const v = values[f.name];
-      const hint = f.hint ? '<span class="hint">' + (typeof f.hint === 'function' ? f.hint(values) : esc(f.hint)) + '</span>' : '';
-      const lbl = '<span class="lbl">' + esc(f.label) + (f.optional ? ' <em>opcional</em>' : '') + '</span>';
+      const hintText = typeof f.hint === 'function' ? f.hint(values) : (f.hint ? esc(f.hint) : '');
+      const hint = hintText ? '<span class="hint">' + hintText + '</span>' : '';
+      const label = typeof f.label === 'function' ? f.label(values) : f.label;
+      const lbl = '<span class="lbl">' + esc(label) + (f.optional ? ' <em>opcional</em>' : '') + '</span>';
       let input;
       switch (f.type) {
         case 'amount': input = '<input name="' + f.name + '" inputmode="decimal" autocomplete="off" value="' + esc(v === undefined || v === null || v === '' ? '' : ui.amountValue(v)) + '" placeholder="0" data-amount>'; break;
@@ -32,7 +34,7 @@
         case 'number': input = '<input type="number" name="' + f.name + '" value="' + esc(v === undefined || v === null ? '' : v) + '" step="' + (f.step || 'any') + '" min="' + (f.min !== undefined ? f.min : '') + '" max="' + (f.max !== undefined ? f.max : '') + '" inputmode="decimal">'; break;
         case 'textarea': input = '<textarea name="' + f.name + '" rows="2" maxlength="' + (f.max || 1000) + '">' + esc(v || '') + '</textarea>'; break;
         case 'color': input = '<input type="color" name="' + f.name + '" value="' + esc(v || '#5b7083') + '">'; break;
-        case 'checkbox': return '<label class="switch" data-field="' + f.name + '"><input type="checkbox" name="' + f.name + '"' + (v ? ' checked' : '') + '><span>' + esc(f.label) + '</span></label>' + hint;
+        case 'checkbox': return '<label class="switch" data-field="' + f.name + '"><input type="checkbox" name="' + f.name + '"' + (v ? ' checked' : '') + '><span>' + esc(label) + '</span></label>' + hint;
         default: input = '<input name="' + f.name + '" value="' + esc(v === undefined || v === null ? '' : v) + '" maxlength="' + (f.max || 60) + '" autocomplete="off"' + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : '') + '>';
       }
       return '<label class="field' + (f.wide ? ' wide' : '') + '" data-field="' + f.name + '">' + lbl + input + hint + '</label>';
@@ -262,25 +264,34 @@
   }
 
   // ------------------------- Deuda / préstamo -------------------------
+  const REVOLVING_MODES = { term: 'Cada uso se difiere a un plazo fijo', percent: 'Un % del saldo total cada mes' };
   function debt(d, direction, onDone) {
     const isNew = !d;
     const dir = d ? d.direction : (direction || 'payable');
     const v = d ? Object.assign({}, d) : { direction: dir, kind: dir === 'receivable' ? 'personal' : 'consumer', startDate: U.today(), openingBalance: '', principal: '', interestRate: '', monthlyPayment: '' };
     const receivable = dir === 'receivable';
+    const rv = vals => !receivable && vals.kind === 'revolving';
+    if (!v.revolvingMode) v.revolvingMode = 'term';
+    if (v.termMonths === undefined || v.termMonths === null) v.termMonths = 36;
     return entityForm({
       title: isNew ? (receivable ? 'Dinero que me deben' : 'Nueva deuda') : 'Editar ' + (receivable ? 'préstamo' : 'deuda'), values: v,
       intro: isNew ? (receivable ? 'Registra un préstamo que hiciste. Si el dinero sale hoy de una de tus cuentas, mejor usa el movimiento «Préstamo entregado».' : 'Registra una deuda existente con su saldo de hoy. Los pagos futuros regístralos como «Pago de deuda» para que el saldo baje solo.') : '',
       fields: [
         { name: 'name', label: 'Nombre', placeholder: receivable ? 'Ej. Préstamo a Andrés' : 'Ej. Tarjeta Visa, Crédito vehículo' },
         { name: 'counterparty', label: receivable ? 'Persona' : 'Acreedor', optional: true },
-        { name: 'kind', label: 'Tipo', type: 'select', options: S.DEBT_KINDS },
-        { name: 'principal', label: receivable ? 'Valor prestado' : 'Capital inicial (monto original)', type: 'amount', emptyAs: 0 },
-        { name: 'openingBalance', label: 'Saldo pendiente a la fecha de registro', type: 'amount', emptyAs: 0, hint: 'Lo que falta por pagar hoy (o en la fecha de abajo).' },
+        { name: 'kind', label: 'Tipo', type: 'select', options: receivable ? Object.fromEntries(Object.entries(S.DEBT_KINDS).filter(([k]) => k !== 'revolving')) : S.DEBT_KINDS },
+        { name: 'creditLimit', label: 'Cupo aprobado', type: 'amount', show: rv, hint: 'El total que el banco te deja usar.' },
+        { name: 'principal', label: receivable ? 'Valor prestado' : 'Capital inicial (monto original)', type: 'amount', emptyAs: 0, show: vals => !rv(vals) },
+        { name: 'openingBalance', label: vals => rv(vals) ? 'Saldo usado hoy' : 'Saldo pendiente a la fecha de registro', type: 'amount', emptyAs: 0, hint: vals => rv(vals) ? 'Lo que debes hoy del cupo. Cada nuevo uso regístralo con «Usar cupo».' : 'Lo que falta por pagar hoy (o en la fecha de abajo).' },
         { name: 'startDate', label: 'Fecha del saldo', type: 'date' },
         { name: 'interestRate', label: 'Tasa de interés (% efectivo anual)', type: 'number', step: '0.01', min: 0, max: 1000, optional: true, show: () => !receivable, hint: 'Ej. 24 para 24% EA. Se usa para estimar intereses.' },
-        { name: 'monthlyPayment', label: 'Cuota mensual', type: 'amount', emptyAs: 0, optional: true },
+        { name: 'revolvingMode', label: 'Cómo se calcula el pago mínimo', type: 'select', options: REVOLVING_MODES, show: rv },
+        { name: 'termMonths', label: 'Plazo de cada uso (meses)', type: 'number', min: 1, max: 120, step: 1, show: vals => rv(vals) && vals.revolvingMode !== 'percent', hint: 'Ej. 36. Cada uso se paga en ese número de cuotas a capital, más intereses sobre el saldo.' },
+        { name: 'minPaymentPct', label: 'Abono mínimo a capital (% del saldo)', type: 'number', min: 0.1, max: 100, step: '0.1', show: vals => rv(vals) && vals.revolvingMode === 'percent', hint: 'Ej. 3. Cada mes pagas ese % del saldo más los intereses.' },
+        { name: 'minPaymentFloor', label: 'Pago mínimo en pesos', type: 'amount', emptyAs: 0, optional: true, show: vals => rv(vals) && vals.revolvingMode === 'percent', hint: 'Si el banco cobra un mínimo fijo cuando el saldo es bajo.' },
+        { name: 'monthlyPayment', label: vals => rv(vals) ? 'Lo que planeas pagar al mes' : 'Cuota mensual', type: 'amount', emptyAs: 0, optional: true, hint: vals => rv(vals) ? 'Opcional. Si es mayor que el mínimo, verás cuánto ahorras en intereses.' : '' },
         { name: 'dueDay', label: 'Día de pago', type: 'number', min: 1, max: 31, step: 1, optional: true },
-        { name: 'endDate', label: 'Fecha estimada de finalización', type: 'date', optional: true },
+        { name: 'endDate', label: 'Fecha estimada de finalización', type: 'date', optional: true, show: vals => !rv(vals) },
         { name: 'notes', label: 'Notas', type: 'textarea', optional: true },
         { name: 'archived', label: 'Archivada', type: 'checkbox', show: () => !isNew }
       ],
@@ -290,7 +301,15 @@
         rec.interestRate = vals.interestRate === null || vals.interestRate === '' || vals.interestRate === undefined ? 0 : vals.interestRate;
         rec.dueDay = vals.dueDay === null || vals.dueDay === '' ? null : vals.dueDay;
         rec.endDate = vals.endDate || null;
-        if (!rec.principal && rec.openingBalance) rec.principal = rec.openingBalance;
+        if (rec.kind === 'revolving') {
+          rec.principal = U.num(rec.creditLimit);
+          rec.endDate = null;
+          if (rec.revolvingMode === 'percent') { rec.termMonths = null; rec.minPaymentFloor = U.num(rec.minPaymentFloor); }
+          else { rec.minPaymentPct = null; rec.minPaymentFloor = null; }
+        } else {
+          for (const k of ['creditLimit', 'revolvingMode', 'termMonths', 'minPaymentPct', 'minPaymentFloor']) delete rec[k];
+          if (!rec.principal && rec.openingBalance) rec.principal = rec.openingBalance;
+        }
         return St.save('debts', rec);
       },
       onDone,

@@ -198,6 +198,73 @@
     res.payoffDate = U.addMonths(U.today(), months);
     return res;
   }
+  // ---------- Crédito rotativo (cupo de consumo) ----------
+  function monthlyRateOf(debt) { const ea = U.num(debt.interestRate); return ea > 0 ? Math.pow(1 + ea / 100, 1 / 12) - 1 : 0; }
+  /** Meses completos transcurridos entre dos fechas ISO. */
+  function fullMonths(a, b) {
+    const A = U.parseISO(a), B = U.parseISO(b);
+    let m = (B.getFullYear() - A.getFullYear()) * 12 + (B.getMonth() - A.getMonth());
+    if (B.getDate() < A.getDate()) m--;
+    return Math.max(0, m);
+  }
+  /**
+   * Plan de pago mínimo de un rotativo desde el saldo actual, sin nuevos usos.
+   *  · term:    cada uso se difiere a N meses; el abono a capital es la parte de cada uso
+   *             que vence ese mes (los usos se escalan al saldo real si se abonó de más).
+   *  · percent: abono a capital = % del saldo (con un mínimo en pesos) + intereses del mes.
+   */
+  function revolvingPlan(db, debt, date) {
+    date = date || U.today();
+    const r = monthlyRateOf(debt);
+    const balance = debtBalanceAt(db, debt, date);
+    const res = { mode: debt.revolvingMode === 'percent' ? 'percent' : 'term', balance, monthlyRate: r * 100, minimum: 0, interest: 0, capital: 0, months: 0, totalInterest: 0, payoffDate: date, finishes: true, schedule: [] };
+    if (balance <= 0) return res;
+    let capitalAt; // (mes j, saldo) → abono a capital
+    if (res.mode === 'term') {
+      const N = Math.max(1, Math.round(U.num(debt.termMonths) || 1));
+      const tranches = [];
+      if (debt.startDate && debt.startDate <= date && U.num(debt.openingBalance) > 0) tranches.push({ date: debt.startDate, amount: U.num(debt.openingBalance) });
+      for (const tx of sortedTx(db)) {
+        if (tx.date > date) break;
+        if (tx.debtId === debt.id && tx.type === 'loan_received') tranches.push({ date: tx.date, amount: tx.amount });
+      }
+      let parts = tranches.map(t => { const k = Math.min(N, fullMonths(t.date, date)); return { left: N - k, rem: t.amount * (N - k) / N }; }).filter(p => p.left > 0 && p.rem > 0);
+      const S = U.sum(parts, p => p.rem);
+      if (S <= 0) parts = [{ left: 1, rem: balance }];
+      const f = S > 0 ? balance / S : 1;
+      parts = parts.map(p => ({ left: p.left, per: p.rem * f / p.left }));
+      capitalAt = j => U.sum(parts, p => (p.left >= j ? p.per : 0));
+    } else {
+      const pct = Math.max(0, U.num(debt.minPaymentPct)) / 100, floor = Math.max(0, U.num(debt.minPaymentFloor));
+      capitalAt = (j, b) => { const c = Math.max(b * pct, floor); return c < 1 ? b : c; };
+    }
+    let b = balance, months = 0, interest = 0;
+    while (b > 0.5 && months < 600) {
+      const i = b * r, c = Math.min(b, capitalAt(months + 1, b));
+      if (c <= 0) break;
+      if (!months) { res.interest = U.round2(i); res.capital = U.round2(c); res.minimum = U.round2(i + c); }
+      interest += i; b -= c; months++;
+      if (res.schedule.length < 600) res.schedule.push({ month: months, interest: U.round2(i), principal: U.round2(c), balance: U.round2(Math.max(b, 0)) });
+    }
+    res.finishes = b <= 0.5;
+    res.months = res.finishes ? months : null;
+    res.totalInterest = U.round2(interest);
+    res.payoffDate = res.finishes ? U.addMonths(date, months) : null;
+    return res;
+  }
+  /** Cuota fija para saldar `balance` en `months` meses a la tasa mensual `r` (fracción). */
+  function paymentToFinish(balance, r, months) {
+    if (balance <= 0) return 0;
+    return U.round2(r > 0 ? balance * r / (1 - Math.pow(1 + r, -months)) : balance / months);
+  }
+  /** Lo que se paga al mes por una deuda activa: la cuota registrada o, en un rotativo, al menos el mínimo. */
+  function debtMonthlyDue(db, debt, date) {
+    date = date || U.today();
+    if (debt.direction !== 'payable' || debt.archived || debtBalanceAt(db, debt, date) <= 0) return 0;
+    if (debt.kind === 'revolving') return Math.max(U.num(debt.monthlyPayment), revolvingPlan(db, debt, date).minimum);
+    return U.num(debt.monthlyPayment);
+  }
+
   function debtSummary(db, debt, date) {
     date = date || U.today();
     let paid = 0, interestPaid = 0, payments = 0, disbursed = 0;
@@ -210,10 +277,25 @@
     const reference = Math.max(U.num(debt.principal), U.num(debt.openingBalance) + disbursed);
     const progress = reference > 0 ? U.clamp((1 - balance / reference) * 100, 0, 100) : (balance === 0 ? 100 : 0);
     const am = debt.direction === 'payable' ? amortization(balance, U.num(debt.interestRate), U.num(debt.monthlyPayment)) : null;
-    return {
+    const out = {
       id: debt.id, name: debt.name, direction: debt.direction, balance, paid: U.round2(paid), interestPaid: U.round2(interestPaid),
-      principalPaid: U.round2(paid - interestPaid), payments, disbursed: U.round2(disbursed), reference: U.round2(reference), progress, amortization: am
+      principalPaid: U.round2(paid - interestPaid), payments, disbursed: U.round2(disbursed), reference: U.round2(reference), progress, amortization: am, revolving: null
     };
+    if (debt.kind === 'revolving' && debt.direction === 'payable') {
+      const limit = U.num(debt.creditLimit), r = monthlyRateOf(debt);
+      const min = revolvingPlan(db, debt, date);
+      const planned = U.num(debt.monthlyPayment) > min.minimum && balance > 0 ? amortization(balance, U.num(debt.interestRate), U.num(debt.monthlyPayment)) : null;
+      const p12 = paymentToFinish(balance, r, 12);
+      out.revolving = {
+        limit, used: balance, available: U.round2(Math.max(0, limit - balance)), over: U.round2(Math.max(0, balance - limit)),
+        utilization: limit > 0 ? balance / limit * 100 : null, minimum: min, planned,
+        in12: balance > 0 ? { payment: p12, totalInterest: U.round2(p12 * 12 - balance) } : null
+      };
+      out.progress = limit > 0 ? U.clamp(balance / limit * 100, 0, 100) : 0;
+      // Intereses por pagar: según el plan que de verdad se sigue (cuota propia si supera el mínimo).
+      out.amortization = planned || { months: min.months, totalInterest: min.totalInterest, payoffDate: min.payoffDate, coversInterest: min.finishes, monthlyRate: min.monthlyRate, schedule: min.schedule };
+    }
+    return out;
   }
 
   // ---------- Activos/pasivos manuales ----------
@@ -333,6 +415,6 @@
     cached, invalidate, accountEffects, debtEffect, investmentEffect, interestOf, flowItems, inBase, sortedTx,
     accountBalancesAt, accountBalance, accountPurpose, accountsWithBalance,
     investmentValueAt, investmentSummary, portfolioSummary, sortedValuations,
-    debtBalanceAt, debtSummary, amortization, assetValueAt, netWorthAt, firstDataMonth, goalProgress
+    debtBalanceAt, debtSummary, amortization, revolvingPlan, paymentToFinish, debtMonthlyDue, assetValueAt, netWorthAt, firstDataMonth, goalProgress
   };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

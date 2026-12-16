@@ -59,7 +59,7 @@
   };
 
   const INVESTMENT_TYPES = { etf: 'ETF', stock: 'Acción', fund: 'Fondo', yield_account: 'Cuenta remunerada', cdt: 'CDT', crypto: 'Criptomonedas', other: 'Otro' };
-  const DEBT_KINDS = { credit_card: 'Tarjeta de crédito', consumer: 'Crédito de consumo', mortgage: 'Crédito hipotecario', vehicle: 'Crédito vehicular', student: 'Crédito educativo', personal: 'Préstamo personal', other: 'Otra' };
+  const DEBT_KINDS = { credit_card: 'Tarjeta de crédito', consumer: 'Crédito de consumo', revolving: 'Crédito rotativo (cupo)', mortgage: 'Crédito hipotecario', vehicle: 'Crédito vehicular', student: 'Crédito educativo', personal: 'Préstamo personal', other: 'Otra' };
   const GOAL_KINDS = { emergency: 'Fondo de emergencia', computer: 'Comprar computador', travel: 'Viaje', vehicle: 'Comprar vehículo', investment: 'Inversión', housing: 'Vivienda', education: 'Educación', custom: 'Meta personalizada' };
   const ASSET_KINDS = { property: 'Inmueble', vehicle: 'Vehículo', receivable: 'Cuenta por cobrar', valuables: 'Bienes de valor', other_asset: 'Otro activo', other_liability: 'Otro pasivo' };
 
@@ -289,6 +289,16 @@
     checkDate(e, 'startDate', d.startDate, true);
     checkDate(e, 'endDate', d.endDate, false);
     if (d.dueDay !== null && d.dueDay !== undefined && d.dueDay !== '' && (!Number.isInteger(d.dueDay) || d.dueDay < 1 || d.dueDay > 31)) e.dueDay = 'Día entre 1 y 31.';
+    if (d.kind === 'revolving') {
+      if (d.direction !== 'payable') e.kind = 'Un crédito rotativo es dinero que debes.';
+      checkAmount(e, 'creditLimit', d.creditLimit, { positive: true });
+      if (d.revolvingMode !== 'term' && d.revolvingMode !== 'percent') e.revolvingMode = 'Elige cómo se calcula el pago mínimo.';
+      else if (d.revolvingMode === 'term' && (!Number.isInteger(d.termMonths) || d.termMonths < 1 || d.termMonths > 120)) e.termMonths = 'Plazo entre 1 y 120 meses.';
+      else if (d.revolvingMode === 'percent') {
+        if (typeof d.minPaymentPct !== 'number' || !Number.isFinite(d.minPaymentPct) || d.minPaymentPct <= 0 || d.minPaymentPct > 100) e.minPaymentPct = 'Porcentaje entre 0,1 y 100.';
+        checkAmount(e, 'minPaymentFloor', d.minPaymentFloor || 0, {});
+      }
+    }
     return result(e);
   }
 

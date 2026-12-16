@@ -269,6 +269,16 @@
     }
     const dti = m('dti');
     if (dti !== null && dti > 30) out.push({ level: dti > 40 ? 'alert' : 'warn', icon: 'debt', title: 'Las cuotas se llevan el ' + U.pct(dti, 0) + ' de tu ingreso', text: 'Lo sano es menos del 30 %. Prioriza abonar a la deuda con mayor tasa de interés y evita nuevos créditos de consumo hasta bajar de ese nivel.', impact: 0, route: 'deudas' });
+    for (const d of db.all('debts')) {
+      if (d.kind !== 'revolving' || d.direction !== 'payable' || d.archived) continue;
+      const sm = L.debtSummary(db, d, U.today()), rv = sm.revolving;
+      if (!rv || sm.balance <= 0) continue;
+      if (rv.utilization !== null && rv.utilization >= 70) out.push({ level: rv.utilization >= 90 ? 'alert' : 'warn', icon: 'debt', title: d.name + ': usas el ' + U.pct(rv.utilization, 0) + ' del cupo', text: 'Te quedan ' + money(rv.available) + ' disponibles. Usar más del 30% del cupo afecta tu puntaje en centrales de riesgo; evita nuevos usos hasta bajarlo.', impact: 0, route: 'deudas' });
+      const mn = rv.minimum, best = rv.planned || (rv.in12 && { totalInterest: rv.in12.totalInterest, months: 12 });
+      if (!rv.planned && rv.in12 && (mn.months === null || mn.months > 18) && mn.totalInterest - rv.in12.totalInterest >= Math.max(sm.balance * 0.1, 1)) {
+        out.push({ level: 'tip', icon: 'debt', title: 'Pagar solo el mínimo de ' + d.name + ' te cuesta ' + money(mn.totalInterest) + ' en intereses', text: (mn.months === null ? 'Con el mínimo no terminas de pagarlo nunca. ' : 'Con el mínimo tardas ' + mn.months + ' meses. ') + 'Pagando ' + money(rv.in12.payment) + ' al mes sales en 12 meses y ahorras ' + money(mn.totalInterest - best.totalInterest) + '.', impact: (mn.totalInterest - best.totalInterest) / 12, route: 'deudas' });
+      }
+    }
     if (r.wants.pct !== null && r.wants.pct > 35) out.push({ level: 'tip', icon: 'pie', title: 'Gustos en ' + U.pct(r.wants.pct, 0) + ' del ingreso', text: 'La regla 50/30/20 sugiere 30 %. Bajar a ese nivel libera ' + money((r.wants.pct - 30) / 100 * r.income) + ' al mes para ahorro o deudas.', impact: (r.wants.pct - 30) / 100 * r.income, route: 'gastos' });
     const se = smallExpenses(db, key);
     if (se.count >= 8) out.push({ level: 'tip', icon: 'coins', title: 'Gastos hormiga: ' + se.count + ' compras pequeñas', text: 'Compras de hasta ' + money(se.limit) + ' suman ' + money(se.total) + ' este mes. Recortar la mitad equivale a ' + money(se.total / 2 * 12) + ' al año.', impact: se.total / 2, route: 'movimientos' });

@@ -441,7 +441,7 @@
     const b = basis || { income: curM.income, expense: curM.expense, investment: curM.investment, fixed: curM.fixed, variable: curM.variable, months: 0 };
     const nw = L.netWorthAt(db, U.today());
     const debtsList = db.all('debts').filter(d => d.direction === 'payable');
-    const monthlyDebtPayments = U.sum(debtsList, d => L.debtBalanceAt(db, d, U.today()) > 0 ? U.num(d.monthlyPayment) : 0);
+    const monthlyDebtPayments = U.sum(debtsList, d => L.debtMonthlyDue(db, d, U.today()));
     const ef = emergencyFund(db);
     const avgExp = av6.months ? av6.expense : b.expense;
     const nw12 = L.netWorthAt(db, U.addMonths(U.today(), -12)).netWorth;
