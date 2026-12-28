@@ -760,12 +760,44 @@ details.more { border-top: 1px solid var(--line-2); padding-top: 12px; }
 .toast.error .toast-btn { color: #fff; text-decoration: underline; }
 
 /* ---------------- Impresión ---------------- */
+@page { margin: 14mm; } /* sin tamaño fijo: sirve para A4 y carta */
 @media print {
+  /* Siempre con la paleta clara, aunque la app esté en tema oscuro. */
+  :root, :root:not([data-theme="light"]), :root[data-theme="dark"] {
+    --bg: #fff; --surface: #fff; --surface-2: #f4f5f7; --surface-3: #e7eaee;
+    --ink: #0f1419; --ink-2: #3b444f; --muted: #5d6775; --line: #d5d9df; --line-2: #e1e4e9; --muted-line: #a8b0ba;
+    --accent: #0c7d45; --accent-ink: #fff; --accent-soft: #e2f4e9; --accent-text: #0a7340;
+    --income: #0c7d45; --expense: #cf3a31; --saving: #2c6bd6; --invest: #7647d6; --debt: #ad680a; --warn: #a87700; --neutral: #66707c;
+    --shadow: none; --shadow-btn: none; color-scheme: light;
+  }
   .sidebar, .tabbar, .topbar, .subtabs, .no-print, .page-head .page-actions, #banners, #toasts { display: none !important; }
-  body { background: #fff; color: #000; }
+  body { background: #fff; color: #000; font-size: 10.5pt; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .card { box-shadow: none; border: 1px solid #ccc; }
   #view { padding: 0; }
   .app { display: block; }
+
+  /* Informe: en bloque, porque los contenedores flex y grid no respetan los saltos de página. */
+  .page:has(.report) { display: block; max-width: none; padding: 0; }
+  .page:has(.report) > .page-head { display: none; }
+  .report, .report .sec, .report .rep-cols { display: block; }
+  .report .sec, .report .rep-stats { margin: 0 0 16px; }
+  .report .rep-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); }
+  .report .stat-v { font-size: 12pt; }
+  .report .rep-head { margin-bottom: 14px; }
+  .report .sec-head { margin-bottom: 6px; }
+  .report .sec-sub { margin: 0 0 6px; }
+  .report :is(.rep-box, .rep-ind, .tips, .chart-box) { border: 1px solid var(--line); border-radius: 8px; box-shadow: none !important; }
+  .report .rep-box, .report .rep-inds { margin-bottom: 10px; }
+  .report .chart-box { margin-bottom: 10px; }
+  .report svg { max-width: 100%; }
+  .report .chart-box svg { height: auto; }
+  .report .tx-title, .report .tx-meta { white-space: normal; }
+  .report .rep-fold > summary { list-style: none; color: var(--muted); }
+  .report .table-wrap { overflow: visible; }
+  .report :is(.sec-head, .sec-sub, h2, h3, summary) { break-after: avoid; }
+  .report :is(.rep-stats, .rep-inds, .rep-notes, .chart-box, .rep-line, .bar-row, .tx-row, .tip, tr) { break-inside: avoid; }
+  .report .sec { break-inside: avoid; }
 }
 
 /* ---------------- App instalada (móvil) ---------------- */
