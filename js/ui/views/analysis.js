@@ -1,6 +1,6 @@
 /* =========================================================================
  * ui/views/analysis.js — Análisis mensual, anual, ingresos, gastos,
- * ahorro y flujo de caja, proyección, salud financiera e informes.
+ * ahorro y flujo de caja, proyección y salud financiera.
  * ========================================================================= */
 (function (F) {
   'use strict';
@@ -315,72 +315,6 @@
     calc();
   }
 
-  // ================================ INFORMES ================================
-  const repState = { mode: 'month', ref: null, from: '', to: '' };
-  function informes(el) {
-    const cy = U.today().slice(0, 4);
-    if (!repState.ref) repState.ref = U.currentMonthKey();
-    const refInput = () => {
-      if (repState.mode === 'month') return '<input type="month" data-r="ref" value="' + esc(/^\d{4}-\d{2}$/.test(repState.ref) ? repState.ref : U.currentMonthKey()) + '">';
-      if (repState.mode === 'quarter') {
-        const opts = []; const first = Number(L.firstDataMonth(St).slice(0, 4));
-        for (let y = Number(cy); y >= first; y--) for (let q = 4; q >= 1; q--) opts.push({ value: y + '-Q' + q, label: 'T' + q + ' ' + y });
-        return '<select data-r="ref">' + ui.options(opts, /Q/.test(repState.ref) ? repState.ref : cy + '-Q' + U.quarterOf(U.today())) + '</select>';
-      }
-      if (repState.mode === 'year') { const ys = []; for (let y = Number(cy); y >= Number(L.firstDataMonth(St).slice(0, 4)); y--) ys.push(String(y)); return '<select data-r="ref">' + ui.options(ys, /^\d{4}$/.test(repState.ref) ? repState.ref : cy) + '</select>'; }
-      return '<input type="date" data-r="from" value="' + esc(repState.from || U.monthStart(U.currentMonthKey())) + '"><input type="date" data-r="to" value="' + esc(repState.to || U.today()) + '">';
-    };
-    el.innerHTML = '<div class="page">' + analysisTabs('informes') + vh.pageHead('Informes', 'Resumen de cualquier período, listo para imprimir o exportar.') +
-      '<div class="report-controls no-print"><select data-r="mode">' + ui.options({ month: 'Mes', quarter: 'Trimestre', year: 'Año', custom: 'Rango personalizado' }, repState.mode) + '</select><span data-ref>' + refInput() + '</span>' +
-      '<button class="btn ghost" data-print>' + ui.icon('file') + 'Imprimir / PDF</button><button class="btn ghost" data-rcsv>' + ui.icon('download') + 'CSV</button></div><div data-report></div></div>';
-    const draw = () => {
-      let from, to, label, prev;
-      if (repState.mode === 'custom') {
-        from = repState.from || U.monthStart(U.currentMonthKey()); to = repState.to || U.today();
-        if (!U.isValidDate(from) || !U.isValidDate(to) || from > to) { el.querySelector('[data-report]').innerHTML = '<p class="field-error">Rango inválido: la fecha inicial debe ser anterior a la final.</p>'; return; }
-        label = U.dateLabel(from) + ' – ' + U.dateLabel(to);
-      } else {
-        const rr = A.periodRange(repState.mode, repState.mode === 'month' ? (/^\d{4}-\d{2}$/.test(repState.ref) ? repState.ref : U.currentMonthKey()) : repState.mode === 'quarter' ? (/Q/.test(repState.ref) ? repState.ref : cy + '-Q' + U.quarterOf(U.today())) : (/^\d{4}$/.test(repState.ref) ? repState.ref : cy));
-        from = rr.from; to = rr.to; label = rr.label;
-      }
-      prev = A.previousRange(repState.mode, from, to);
-      const r = A.report(St, from, to, prev.from, prev.to);
-      const s = r.summary;
-      const line = (l, v, pctv, inv) => '<div class="rep-line"><span>' + esc(l) + '</span><b>' + ui.amt(v) + '</b>' + (pctv !== undefined ? ui.delta(pctv, { invert: inv }) : '') + '</div>';
-      el.querySelector('[data-report]').innerHTML = '<article class="report card">' +
-        '<header><h2>Informe · ' + esc(label) + '</h2><p class="muted">' + esc(U.dateLabel(from)) + ' al ' + esc(U.dateLabel(to)) + ' · Generado el ' + esc(U.dateLabel(U.today())) + '</p></header>' +
-        '<div class="rep-grid"><div>' +
-        line('Ingresos', s.income, r.vs.income.pct) + line('Gastos', s.expense, r.vs.expense.pct, true) + line('Flujo neto (I − G)', s.net, r.vs.net.pct) +
-        line('Ahorro', s.saving, r.vs.saving.pct) + line('Inversión', s.investment, r.vs.investment.pct) +
-        '<div class="rep-line"><span>Tasa de ahorro</span><b>' + U.pct(s.savingsRate, 1) + '</b><span class="muted small">antes ' + U.pct(r.prev.savingsRate, 1) + '</span></div>' +
-        '<div class="rep-line"><span>Patrimonio al cierre</span><b>' + (r.netWorthEnd ? ui.amt(r.netWorthEnd.netWorth) : '—') + '</b>' + (r.nwChange !== null ? '<span class="small">' + ui.amt(r.nwChange, { sign: true, colored: true }) + ' en el período</span>' : '') + '</div>' +
-        '</div><div><h3>Principales categorías de gasto</h3><ol class="rep-cats">' + (r.categories.slice(0, 5).map(c => '<li><span>' + esc(c.name) + '</span>' + ui.amt(c.amount) + '<small class="muted">' + U.pct(c.share, 0) + '</small></li>').join('') || '<li class="muted">Sin gastos</li>') + '</ol>' +
-        (r.incomeCategories.length ? '<h3>Fuentes de ingreso</h3><ol class="rep-cats">' + r.incomeCategories.slice(0, 3).map(c => '<li><span>' + esc(c.name) + '</span>' + ui.amt(c.amount) + '</li>').join('') + '</ol>' : '') +
-        (r.byTag.length ? '<h3>Gasto por etiqueta</h3><ul class="rep-cats">' + r.byTag.slice(0, 5).map(t => '<li><span>#' + esc(t.id) + '</span>' + ui.amt(t.amount) + '</li>').join('') + '</ul>' : '') +
-        '</div></div><p class="foot-note">Variación respecto al período anterior (' + esc(U.dateLabel(prev.from)) + ' – ' + esc(U.dateLabel(prev.to)) + '): ingresos ' + U.signedPct(r.vs.income.pct, 1) + ', gastos ' + U.signedPct(r.vs.expense.pct, 1) + '. ' + s.count + ' movimientos en el período.</p></article>';
-      el.__report = { r, label };
-    };
-    const ctrl = el.querySelector('.report-controls');
-    ctrl.addEventListener('change', e => {
-      const k = e.target.dataset.r;
-      if (!k) return;
-      repState[k] = e.target.value;
-      if (k === 'mode') { repState.ref = repState.mode === 'month' ? U.currentMonthKey() : repState.mode === 'quarter' ? cy + '-Q' + U.quarterOf(U.today()) : cy; el.querySelector('[data-ref]').innerHTML = refInput(); }
-      draw();
-    });
-    el.querySelector('[data-print]').addEventListener('click', () => window.print());
-    el.querySelector('[data-rcsv]').addEventListener('click', () => {
-      const { r, label } = el.__report || {};
-      if (!r) return;
-      const s = r.summary;
-      const rows = [['Período', label], ['Desde', r.from], ['Hasta', r.to], ['Ingresos', s.income], ['Gastos', s.expense], ['Flujo neto', s.net], ['Ahorro', s.saving], ['Inversión', s.investment],
-        ['Tasa de ahorro %', s.savingsRate === null ? '' : U.round2(s.savingsRate)], ['Patrimonio al cierre', r.netWorthEnd ? r.netWorthEnd.netWorth : ''], ['Variación ingresos %', r.vs.income.pct === null ? '' : U.round2(r.vs.income.pct)], ['Variación gastos %', r.vs.expense.pct === null ? '' : U.round2(r.vs.expense.pct)], []]
-        .concat([['Categoría', 'Gasto', '% del total']]).concat(r.categories.map(c => [c.name, c.amount, U.round2(c.share)]));
-      ui.download('informe-' + r.from + '_' + r.to + '.csv', F.io.toCSV(rows[0], rows.slice(1).map(x => x.map(v => typeof v === 'number' ? String(v).replace('.', ',') : v))), 'text/csv;charset=utf-8');
-    });
-    draw();
-  }
-
   Object.assign(F.views, {
     mes: { title: 'Análisis mensual', render: mes },
     anual: { title: 'Análisis anual', render: anual },
@@ -388,8 +322,7 @@
     gastos: { title: 'Gastos', render: gastos },
     ahorro: { title: 'Ahorro y flujo', render: ahorro },
     proyeccion: { title: 'Proyección', render: proyeccion },
-    salud: { title: 'Indicadores', render: salud },
-    informes: { title: 'Informes', render: informes }
+    salud: { title: 'Indicadores', render: salud }
   });
   F.views._analysisTabs = analysisTabs;
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
