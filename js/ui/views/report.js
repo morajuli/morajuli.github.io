@@ -72,10 +72,26 @@
     return 'Movimientos del ' + U.dateLabel(c.first) + ' al ' + U.dateLabel(c.last) + ' · ' + c.monthsWithData + ' de ' + c.monthsTotal + (c.monthsTotal === 1 ? ' mes' : ' meses') + ' con datos · ' + nMov(c.count) + '.';
   }
 
+  const TIP_ROWS = 3, TIP_MAX = 10;
+  const ROUTE_LABEL = { cuentas: 'Ver mis cuentas', metas: 'Ir a metas' };
+  const categoryHref = (r, id) => '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(id);
+  /** Movimientos exactos de una recomendación o aviso: al tocar uno se abre ese movimiento. */
+  function tipMovements(r, t) {
+    const list = t.movements || [];
+    if (!list.length) return '';
+    // Sin categoría no hay filtro equivalente en Movimientos: se muestran todos aquí.
+    const shown = t.categoryId ? list.slice(0, TIP_MAX) : list;
+    const rows = l => l.map(x => vh.txRow(x.tx, { date: true }) + (Math.abs(x.amount) !== x.tx.amount ? '<p class="rep-extra">Por revisar: <b>' + ui.amt(Math.abs(x.amount)) + '</b></p>' : '')).join('');
+    const more = shown.slice(TIP_ROWS);
+    return '<div class="rep-tip-tx no-print"><p class="muted small">Toca un movimiento para abrirlo:</p><div class="tx-list">' + rows(shown.slice(0, TIP_ROWS)) + '</div>' +
+      (more.length ? fold('tip-' + t.id, 'Ver ' + more.length + ' más', '<div class="tx-list">' + rows(more) + '</div>') : '') +
+      (list.length > shown.length ? '<a class="link" href="' + esc(categoryHref(r, t.categoryId)) + '">Ver todos los de esta categoría</a>' : '') + '</div>';
+  }
+
   function improve(r) {
-    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + '</li>').join('') + '</ul></div></div>' : '';
-    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' +
-      (t.route ? '<a class="link no-print" href="#/' + t.route + '">Abrir</a>' : '') + '</div></li>').join('') + '</ol>'
+    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + tipMovements(r, n) + '</li>').join('') + '</ul></div></div>' : '';
+    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' + tipMovements(r, t) +
+      (t.route ? '<a class="link no-print" href="#/' + t.route + '">' + (ROUTE_LABEL[t.route] || 'Abrir') + '</a>' : '') + '</div></li>').join('') + '</ol>'
       : '<p class="muted">' + (r.summary.count ? 'Ninguna regla encontró algo por corregir en este período.' : 'Registra movimientos para recibir recomendaciones.') + '</p>';
     return vh.section('Qué mejorar', notes + list, { sub: 'Ordenado por impacto en pesos.' });
   }
@@ -138,7 +154,7 @@
     const o = r.others;
     if (!o.count) return '';
     const n = F.report.THRESHOLDS.othersTop;
-    const href = '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(o.categoryId);
+    const href = categoryHref(r, o.categoryId);
     return vh.section('Qué hay en «' + o.name + '»', '<div class="rep-box">' + txRows(o.list.slice(0, n)) + '</div>' + (o.count > n ? '<p class="no-print"><a class="link" href="' + esc(href) + '">Ver los ' + o.count + '</a></p>' : ''),
       { sub: ui.amt(o.amount) + ' en ' + nMov(o.count) + ' (' + U.pct(o.share, 1) + ' del gasto)' + (o.count > n ? '; se muestran los ' + n + ' más grandes' : '') + '. <span class="no-print">Toca uno para cambiarle la categoría.</span>' });
   }

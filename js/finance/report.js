@@ -200,12 +200,19 @@
     return { top: rows.slice(0, n), rest: { count: items.length, items, amount: total(items), share: U.sum(items, x => x.share) } };
   }
 
+  const byAmount = list => list.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  /** Gastos de una categoría, del más grande al más pequeño. `id` null: los que no tienen categoría válida. */
+  function categoryMovements(db, from, to, id) {
+    const list = [];
+    for (const tx of A.txInRange(db, from, to)) for (const it of L.flowItems(tx, db)) {
+      if (it.kind === 'expense' && (id === null ? !db.get('categories', it.categoryId) : it.categoryId === id)) list.push({ tx, amount: it.amount });
+    }
+    return byAmount(list);
+  }
   /** Movimientos de la categoría "Otros", del más grande al más pequeño. */
   function othersDetail(db, from, to, expense) {
     const id = S.FALLBACK_EXPENSE_CATEGORY;
-    const list = [];
-    for (const tx of A.txInRange(db, from, to)) for (const it of L.flowItems(tx, db)) if (it.kind === 'expense' && it.categoryId === id) list.push({ tx, amount: it.amount });
-    list.sort((a, b) => b.amount - a.amount);
+    const list = categoryMovements(db, from, to, id);
     const amount = total(list);
     return { categoryId: id, name: (db.get('categories', id) || {}).name || 'Otros', amount, share: pctOf(amount, expense), count: list.length, list };
   }
@@ -240,40 +247,47 @@
   // ---------------- Avisos sobre los datos ----------------
   function dataNotes(db, r) {
     const out = [], c = r.coverage;
+    const whole = list => byAmount(list.map(tx => ({ tx, amount: tx.amount })));
     if (c.monthsTotal > 1 && c.monthsWithData < c.monthsTotal) out.push({ id: 'months', text: 'Hay movimientos en ' + c.monthsWithData + ' de ' + c.monthsTotal + ' meses del período. Los totales pueden estar incompletos.' });
     if (!r.hasPrev) out.push({ id: 'noPrev', text: 'Sin datos de ' + r.prevLabel + ' para comparar: no se puede saber qué categorías subieron.' });
     else if (!r.comparable) out.push({ id: 'partialPrev', text: 'El período anterior (' + r.prevLabel + ') tiene datos de ' + r.prevMonths + ' mes(es) y este de ' + c.monthsWithData + ': las variaciones no son comparables y no se usan para recomendar.' });
     const txs = A.txInRange(db, r.from, r.cut);
     const noInterest = txs.filter(t => { if (t.type !== 'debt_payment' || L.interestOf(t) > 0) return false; const d = db.get('debts', t.debtId); return d && d.direction === 'payable' && U.num(d.interestRate) > 0; });
-    if (noInterest.length) out.push({ id: 'noInterest', count: noInterest.length, text: noInterest.length + ' pago(s) por ' + U.money(U.sum(noInterest, t => t.amount)) + ' a deudas con tasa de interés no tienen intereses registrados: todo cuenta como abono a capital y el gasto queda subestimado.' });
+    if (noInterest.length) out.push({ id: 'noInterest', count: noInterest.length, movements: whole(noInterest), text: noInterest.length + ' pago(s) por ' + U.money(U.sum(noInterest, t => t.amount)) + ' a deudas con tasa de interés no tienen intereses registrados: todo cuenta como abono a capital y el gasto queda subestimado.' });
     const early = txs.filter(t => [t.accountId, t.toAccountId].some(id => { const a = id && db.get('accounts', id); return a && U.num(a.initialBalance) !== 0 && a.openedAt > t.date; }));
-    if (early.length) out.push({ id: 'early', count: early.length, text: early.length + ' movimiento(s) tienen fecha anterior a la apertura de su cuenta. Si el saldo inicial ya los incluía, se cuentan dos veces.' });
+    if (early.length) out.push({ id: 'early', count: early.length, movements: whole(early), text: early.length + ' movimiento(s) tienen fecha anterior a la apertura de su cuenta. Si el saldo inicial ya los incluía, se cuentan dos veces.' });
     if (r.reconciliation && r.reconciliation.undated.length) out.push({ id: 'undated', text: 'Saldos iniciales sin fecha válida: ' + r.reconciliation.undated.join(', ') + '. No se pueden ubicar en el período.' });
     return out;
   }
 
   // ---------------- Qué mejorar ----------------
+  /**
+   * Cada recomendación lleva `movements` ([{ tx, amount }], el más grande primero) con los movimientos
+   * exactos a los que se refiere; `categoryId` si todos son de una categoría; y `route` solo cuando
+   * no hay un movimiento concreto que abrir.
+   */
   function recommendations(db, r, th) {
     th = Object.assign({}, THRESHOLDS, th || {});
     const out = [], s = r.summary, ind = r.indicators, rec = r.reconciliation, money = v => U.money(v);
-    const add = o => out.push(Object.assign({ level: 'tip' }, o, { impact: U.round2(Math.abs(o.impact)) }));
+    const add = o => out.push(Object.assign({ level: 'tip', movements: [] }, o, { impact: U.round2(Math.abs(o.impact)) }));
+    const inCategory = id => ({ categoryId: id, movements: categoryMovements(db, r.from, r.cut, id) });
     if (rec && Math.abs(rec.unexplained) >= th.unexplainedMin) {
-      add({ id: 'unexplained', level: 'alert', impact: rec.unexplained, route: 'cuentas', title: 'Aclara la diferencia de patrimonio',
+      add({ id: 'unexplained', level: 'alert', impact: rec.unexplained, movements: byAmount(rec.suspects), route: rec.suspects.length ? null : 'cuentas', title: 'Aclara la diferencia de patrimonio',
         text: money(Math.abs(rec.unexplained)) + ' del cambio de patrimonio no tienen explicación en los registros.',
-        action: rec.suspects.length ? 'Empieza por los ' + rec.suspects.length + ' movimiento(s) marcados en la conciliación: les falta la cuenta, la deuda o la inversión.' : 'Compara el saldo de cada cuenta y deuda con tu banco.' });
+        action: rec.suspects.length ? 'Empieza por los ' + rec.suspects.length + ' movimiento(s) de abajo: les falta la cuenta, la deuda o la inversión.' : 'Compara el saldo de cada cuenta y deuda con tu banco.' });
     }
     if (rec) {
       const parts = [rec.overpaid, rec.overdrawn, rec.foreign];
       const n = U.sum(parts, p => p.movements.length), v = U.sum(parts, p => Math.abs(p.amount));
-      if (n && v) add({ id: 'anomalies', level: 'warn', impact: v, route: 'movimientos', title: 'Revisa movimientos que descuadran el patrimonio',
-        text: n + ' movimiento(s) por ' + money(v) + ' pagan o retiran más que el saldo, o cruzan monedas.', action: 'Ábrelos desde la conciliación y corrige el valor, la deuda o la cuenta.' });
+      if (n && v) add({ id: 'anomalies', level: 'warn', impact: v, movements: byAmount(parts.flatMap(p => p.movements)), title: 'Revisa movimientos que descuadran el patrimonio',
+        text: n + ' movimiento(s) por ' + money(v) + ' pagan o retiran más que el saldo, o cruzan monedas.', action: 'Abre cada uno y corrige el valor, la deuda o la cuenta.' });
     }
-    if (s.net < 0) add({ id: 'deficit', level: 'alert', impact: s.net, route: 'gastos', title: 'Gastaste más de lo que ingresó', text: 'Los gastos superan los ingresos por ' + money(-s.net) + '.',
+    if (s.net < 0) add({ id: 'deficit', level: 'alert', impact: s.net, ...(r.categories.length ? inCategory(r.categories[0].id) : {}), title: 'Gastaste más de lo que ingresó', text: 'Los gastos superan los ingresos por ' + money(-s.net) + '.',
       action: r.categories.length ? 'Empieza por ' + r.categories[0].name + ', tu mayor gasto: ' + money(r.categories[0].amount) + '.' : 'Revisa tus gastos más grandes.' });
     const othersHigh = r.others.share !== null && r.others.share > th.othersMaxPct;
-    if (othersHigh) add({ id: 'others', level: 'warn', impact: r.others.amount, title: 'Clasifica lo que está en «' + r.others.name + '»',
-      text: money(r.others.amount) + ' (' + U.pct(r.others.share, 1) + ' del gasto) están sin una categoría útil; lo recomendable es máximo ' + U.pct(th.othersMaxPct, 0) + '.', action: 'Cambia la categoría de los movimientos más grandes en el detalle de «' + r.others.name + '».' });
-    if (ind.savingAsExpense > 0) add({ id: 'savingAsExpense', level: 'warn', impact: ind.savingAsExpense, route: 'movimientos', title: 'Hay ahorro registrado como gasto',
+    if (othersHigh) add({ id: 'others', level: 'warn', impact: r.others.amount, categoryId: r.others.categoryId, movements: r.others.list, title: 'Clasifica lo que está en «' + r.others.name + '»',
+      text: money(r.others.amount) + ' (' + U.pct(r.others.share, 1) + ' del gasto) están sin una categoría útil; lo recomendable es máximo ' + U.pct(th.othersMaxPct, 0) + '.', action: 'Abre los movimientos más grandes y cámbiales la categoría.' });
+    if (ind.savingAsExpense > 0) add({ id: 'savingAsExpense', level: 'warn', impact: ind.savingAsExpense, movements: byAmount(SAVING_CATEGORIES.flatMap(id => inCategory(id).movements)), title: 'Hay ahorro registrado como gasto',
       text: money(ind.savingAsExpense) + ' están en las categorías de gasto Ahorro o Inversiones: suben tus gastos y no cuentan en tu tasa de ahorro.', action: 'Si ese dinero sigue siendo tuyo, regístralo con el tipo Ahorro o Inversión.' });
     // Los abonos a capital también construyen patrimonio: cuentan antes de decir que el ahorro es bajo.
     const effort = U.round2(ind.allocated + ind.principalPaid);
@@ -288,7 +302,7 @@
     if (r.comparable) {
       const up = A.categoryComparison(db, s, r.prev).filter(c => c.prev > 0 && c.pct > th.categoryRisePct && !SAVING_CATEGORIES.includes(c.id) &&
         !(othersHigh && c.id === r.others.categoryId) && c.cur >= s.expense * th.categoryMinSharePct / 100);
-      for (const c of up.sort((a, b) => b.diff - a.diff).slice(0, th.maxCategoryTips)) add({ id: 'category:' + c.id, level: 'warn', impact: c.diff, route: 'gastos', title: c.name + ' subió ' + U.pct(c.pct, 0),
+      for (const c of up.sort((a, b) => b.diff - a.diff).slice(0, th.maxCategoryTips)) add({ id: 'category:' + c.id, level: 'warn', impact: c.diff, ...inCategory(c.id), title: c.name + ' subió ' + U.pct(c.pct, 0),
         text: 'Pasó de ' + money(c.prev) + ' a ' + money(c.cur) + ': ' + money(c.diff) + ' más que en ' + r.prevLabel + '.', action: 'Revisa sus movimientos y fija un presupuesto cercano a ' + money(c.prev) + '.' });
     }
     return out.sort((a, b) => b.impact - a.impact).slice(0, th.maxRecommendations);
@@ -325,5 +339,5 @@
     return r;
   }
 
-  F.report = { THRESHOLDS, build, reconcile, indicators, fullList, topAndRest, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
+  F.report = { THRESHOLDS, build, reconcile, indicators, fullList, topAndRest, categoryMovements, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

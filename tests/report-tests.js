@@ -131,6 +131,21 @@ eq(year({ transactions: [inc(1000, '2026-02-01'), exp(80, '2026-02-02', { catego
 r = year({ transactions: [exp(100, '2026-02-04'), exp(100, '2026-03-04'), exp(50, '2025-02-04')] });
 ok(!r.comparable && r.notes.some(n => n.id === 'partialPrev') && !ids(r).some(i => i.startsWith('category:')), 'período anterior con menos meses: avisa y no recomienda por categoría');
 
+// ---------- Cada recomendación lleva a sus movimientos exactos ----------
+const tipOf = (x, id) => x.recommendations.find(t => t.id === id), txIds = t => t.movements.map(m => m.tx.id);
+r = year({ transactions: [inc(1000, '2026-02-01'), exp(20, '2026-02-02', { categoryId: 'cat_otros' }), exp(80, '2026-02-03', { categoryId: 'cat_otros' }), exp(40, '2026-02-04'), exp(60, '2026-02-05', { categoryId: 'cat_ahorro' }),
+  exp(70, '2026-02-06', { categoryId: 'cat_inversiones' }), exp(60, '2026-02-07'), exp(50, '2025-02-04'), exp(999, '2026-10-20')] });
+eq(txIds(tipOf(r, 'others')), ['t2', 't1'], 'Otros: sus movimientos, el mayor primero');
+eq(txIds(tipOf(r, 'savingAsExpense')), ['t5', 't4'], 'ahorro como gasto: los de ambas categorías');
+eq([txIds(tipOf(r, 'category:cat_alimentacion')), tipOf(r, 'category:cat_alimentacion').categoryId], [['t6', 't3'], 'cat_alimentacion'], 'categoría que subió: solo los del período, sin anteriores ni programados');
+eq([txIds(tipOf(r, 'savings')), tipOf(r, 'savings').route], [[], 'metas'], 'subir el ahorro no tiene un movimiento concreto: va a metas');
+r = year({ transactions: [inc(10, '2026-02-01'), exp(30, '2026-02-02', { categoryId: 'no-existe' })] });
+eq(txIds(tipOf(r, 'deficit')), ['t1'], 'déficit: movimientos de la mayor categoría, también sin categoría válida');
+r = year({ transactions: [exp(250, '2026-02-02', { accountId: 'BORRADA' })] });
+eq([txIds(tipOf(r, 'unexplained')), tipOf(r, 'unexplained').route], [['t0'], null], 'diferencia sin explicar: lleva al movimiento');
+r = year({ accounts: [acc('A', 1000)], debts: [debt(300, { interestRate: 20 })], transactions: [{ type: 'debt_payment', amount: 500, date: '2026-03-01', debtId: 'D' }] });
+eq([txIds(tipOf(r, 'anomalies')), r.notes.find(n => n.id === 'noInterest').movements.map(m => m.tx.id)], [['t0'], ['t0']], 'pago de más y aviso sin intereses: llevan al pago');
+
 // ---------- Exportación ----------
 const db = make({ transactions: [inc(1000, '2026-02-01', { description: 'Nómina; ficticia' })] });
 const csv = IO.parseCSV(IO.transactionsCSV(db, A.filterTransactions(db, { from: '2026-01-01', to: '2026-12-31' }).reverse())).rows;

@@ -653,6 +653,10 @@ svg .slice { stroke: var(--surface); stroke-width: 2; }
 .report .tip.warn .tip-ico { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .rep-fold > .rep-line { padding-left: 14px; }
 .rep-notes { display: flex; gap: 10px; background: var(--surface-2); border-radius: var(--r); padding: 12px 14px; font-size: .86rem; }
+.rep-notes > div { flex: 1; min-width: 0; }
+.report .tip-body { min-width: 0; }
+.rep-tip-tx { margin: 6px 0; }
+.rep-tip-tx > p { margin: 0; }
 .rep-notes ul { margin: 4px 0 0; padding-left: 1.1em; }
 .report .tbl tfoot td, .report .tbl tfoot th { font-weight: 720; border-bottom: 0; }
 .report .tbl td[colspan] { text-align: center; }
@@ -4146,12 +4150,19 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return { top: rows.slice(0, n), rest: { count: items.length, items, amount: total(items), share: U.sum(items, x => x.share) } };
   }
 
+  const byAmount = list => list.slice().sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  /** Gastos de una categoría, del más grande al más pequeño. `id` null: los que no tienen categoría válida. */
+  function categoryMovements(db, from, to, id) {
+    const list = [];
+    for (const tx of A.txInRange(db, from, to)) for (const it of L.flowItems(tx, db)) {
+      if (it.kind === 'expense' && (id === null ? !db.get('categories', it.categoryId) : it.categoryId === id)) list.push({ tx, amount: it.amount });
+    }
+    return byAmount(list);
+  }
   /** Movimientos de la categoría "Otros", del más grande al más pequeño. */
   function othersDetail(db, from, to, expense) {
     const id = S.FALLBACK_EXPENSE_CATEGORY;
-    const list = [];
-    for (const tx of A.txInRange(db, from, to)) for (const it of L.flowItems(tx, db)) if (it.kind === 'expense' && it.categoryId === id) list.push({ tx, amount: it.amount });
-    list.sort((a, b) => b.amount - a.amount);
+    const list = categoryMovements(db, from, to, id);
     const amount = total(list);
     return { categoryId: id, name: (db.get('categories', id) || {}).name || 'Otros', amount, share: pctOf(amount, expense), count: list.length, list };
   }
@@ -4186,40 +4197,47 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   // ---------------- Avisos sobre los datos ----------------
   function dataNotes(db, r) {
     const out = [], c = r.coverage;
+    const whole = list => byAmount(list.map(tx => ({ tx, amount: tx.amount })));
     if (c.monthsTotal > 1 && c.monthsWithData < c.monthsTotal) out.push({ id: 'months', text: 'Hay movimientos en ' + c.monthsWithData + ' de ' + c.monthsTotal + ' meses del período. Los totales pueden estar incompletos.' });
     if (!r.hasPrev) out.push({ id: 'noPrev', text: 'Sin datos de ' + r.prevLabel + ' para comparar: no se puede saber qué categorías subieron.' });
     else if (!r.comparable) out.push({ id: 'partialPrev', text: 'El período anterior (' + r.prevLabel + ') tiene datos de ' + r.prevMonths + ' mes(es) y este de ' + c.monthsWithData + ': las variaciones no son comparables y no se usan para recomendar.' });
     const txs = A.txInRange(db, r.from, r.cut);
     const noInterest = txs.filter(t => { if (t.type !== 'debt_payment' || L.interestOf(t) > 0) return false; const d = db.get('debts', t.debtId); return d && d.direction === 'payable' && U.num(d.interestRate) > 0; });
-    if (noInterest.length) out.push({ id: 'noInterest', count: noInterest.length, text: noInterest.length + ' pago(s) por ' + U.money(U.sum(noInterest, t => t.amount)) + ' a deudas con tasa de interés no tienen intereses registrados: todo cuenta como abono a capital y el gasto queda subestimado.' });
+    if (noInterest.length) out.push({ id: 'noInterest', count: noInterest.length, movements: whole(noInterest), text: noInterest.length + ' pago(s) por ' + U.money(U.sum(noInterest, t => t.amount)) + ' a deudas con tasa de interés no tienen intereses registrados: todo cuenta como abono a capital y el gasto queda subestimado.' });
     const early = txs.filter(t => [t.accountId, t.toAccountId].some(id => { const a = id && db.get('accounts', id); return a && U.num(a.initialBalance) !== 0 && a.openedAt > t.date; }));
-    if (early.length) out.push({ id: 'early', count: early.length, text: early.length + ' movimiento(s) tienen fecha anterior a la apertura de su cuenta. Si el saldo inicial ya los incluía, se cuentan dos veces.' });
+    if (early.length) out.push({ id: 'early', count: early.length, movements: whole(early), text: early.length + ' movimiento(s) tienen fecha anterior a la apertura de su cuenta. Si el saldo inicial ya los incluía, se cuentan dos veces.' });
     if (r.reconciliation && r.reconciliation.undated.length) out.push({ id: 'undated', text: 'Saldos iniciales sin fecha válida: ' + r.reconciliation.undated.join(', ') + '. No se pueden ubicar en el período.' });
     return out;
   }
 
   // ---------------- Qué mejorar ----------------
+  /**
+   * Cada recomendación lleva `movements` ([{ tx, amount }], el más grande primero) con los movimientos
+   * exactos a los que se refiere; `categoryId` si todos son de una categoría; y `route` solo cuando
+   * no hay un movimiento concreto que abrir.
+   */
   function recommendations(db, r, th) {
     th = Object.assign({}, THRESHOLDS, th || {});
     const out = [], s = r.summary, ind = r.indicators, rec = r.reconciliation, money = v => U.money(v);
-    const add = o => out.push(Object.assign({ level: 'tip' }, o, { impact: U.round2(Math.abs(o.impact)) }));
+    const add = o => out.push(Object.assign({ level: 'tip', movements: [] }, o, { impact: U.round2(Math.abs(o.impact)) }));
+    const inCategory = id => ({ categoryId: id, movements: categoryMovements(db, r.from, r.cut, id) });
     if (rec && Math.abs(rec.unexplained) >= th.unexplainedMin) {
-      add({ id: 'unexplained', level: 'alert', impact: rec.unexplained, route: 'cuentas', title: 'Aclara la diferencia de patrimonio',
+      add({ id: 'unexplained', level: 'alert', impact: rec.unexplained, movements: byAmount(rec.suspects), route: rec.suspects.length ? null : 'cuentas', title: 'Aclara la diferencia de patrimonio',
         text: money(Math.abs(rec.unexplained)) + ' del cambio de patrimonio no tienen explicación en los registros.',
-        action: rec.suspects.length ? 'Empieza por los ' + rec.suspects.length + ' movimiento(s) marcados en la conciliación: les falta la cuenta, la deuda o la inversión.' : 'Compara el saldo de cada cuenta y deuda con tu banco.' });
+        action: rec.suspects.length ? 'Empieza por los ' + rec.suspects.length + ' movimiento(s) de abajo: les falta la cuenta, la deuda o la inversión.' : 'Compara el saldo de cada cuenta y deuda con tu banco.' });
     }
     if (rec) {
       const parts = [rec.overpaid, rec.overdrawn, rec.foreign];
       const n = U.sum(parts, p => p.movements.length), v = U.sum(parts, p => Math.abs(p.amount));
-      if (n && v) add({ id: 'anomalies', level: 'warn', impact: v, route: 'movimientos', title: 'Revisa movimientos que descuadran el patrimonio',
-        text: n + ' movimiento(s) por ' + money(v) + ' pagan o retiran más que el saldo, o cruzan monedas.', action: 'Ábrelos desde la conciliación y corrige el valor, la deuda o la cuenta.' });
+      if (n && v) add({ id: 'anomalies', level: 'warn', impact: v, movements: byAmount(parts.flatMap(p => p.movements)), title: 'Revisa movimientos que descuadran el patrimonio',
+        text: n + ' movimiento(s) por ' + money(v) + ' pagan o retiran más que el saldo, o cruzan monedas.', action: 'Abre cada uno y corrige el valor, la deuda o la cuenta.' });
     }
-    if (s.net < 0) add({ id: 'deficit', level: 'alert', impact: s.net, route: 'gastos', title: 'Gastaste más de lo que ingresó', text: 'Los gastos superan los ingresos por ' + money(-s.net) + '.',
+    if (s.net < 0) add({ id: 'deficit', level: 'alert', impact: s.net, ...(r.categories.length ? inCategory(r.categories[0].id) : {}), title: 'Gastaste más de lo que ingresó', text: 'Los gastos superan los ingresos por ' + money(-s.net) + '.',
       action: r.categories.length ? 'Empieza por ' + r.categories[0].name + ', tu mayor gasto: ' + money(r.categories[0].amount) + '.' : 'Revisa tus gastos más grandes.' });
     const othersHigh = r.others.share !== null && r.others.share > th.othersMaxPct;
-    if (othersHigh) add({ id: 'others', level: 'warn', impact: r.others.amount, title: 'Clasifica lo que está en «' + r.others.name + '»',
-      text: money(r.others.amount) + ' (' + U.pct(r.others.share, 1) + ' del gasto) están sin una categoría útil; lo recomendable es máximo ' + U.pct(th.othersMaxPct, 0) + '.', action: 'Cambia la categoría de los movimientos más grandes en el detalle de «' + r.others.name + '».' });
-    if (ind.savingAsExpense > 0) add({ id: 'savingAsExpense', level: 'warn', impact: ind.savingAsExpense, route: 'movimientos', title: 'Hay ahorro registrado como gasto',
+    if (othersHigh) add({ id: 'others', level: 'warn', impact: r.others.amount, categoryId: r.others.categoryId, movements: r.others.list, title: 'Clasifica lo que está en «' + r.others.name + '»',
+      text: money(r.others.amount) + ' (' + U.pct(r.others.share, 1) + ' del gasto) están sin una categoría útil; lo recomendable es máximo ' + U.pct(th.othersMaxPct, 0) + '.', action: 'Abre los movimientos más grandes y cámbiales la categoría.' });
+    if (ind.savingAsExpense > 0) add({ id: 'savingAsExpense', level: 'warn', impact: ind.savingAsExpense, movements: byAmount(SAVING_CATEGORIES.flatMap(id => inCategory(id).movements)), title: 'Hay ahorro registrado como gasto',
       text: money(ind.savingAsExpense) + ' están en las categorías de gasto Ahorro o Inversiones: suben tus gastos y no cuentan en tu tasa de ahorro.', action: 'Si ese dinero sigue siendo tuyo, regístralo con el tipo Ahorro o Inversión.' });
     // Los abonos a capital también construyen patrimonio: cuentan antes de decir que el ahorro es bajo.
     const effort = U.round2(ind.allocated + ind.principalPaid);
@@ -4234,7 +4252,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     if (r.comparable) {
       const up = A.categoryComparison(db, s, r.prev).filter(c => c.prev > 0 && c.pct > th.categoryRisePct && !SAVING_CATEGORIES.includes(c.id) &&
         !(othersHigh && c.id === r.others.categoryId) && c.cur >= s.expense * th.categoryMinSharePct / 100);
-      for (const c of up.sort((a, b) => b.diff - a.diff).slice(0, th.maxCategoryTips)) add({ id: 'category:' + c.id, level: 'warn', impact: c.diff, route: 'gastos', title: c.name + ' subió ' + U.pct(c.pct, 0),
+      for (const c of up.sort((a, b) => b.diff - a.diff).slice(0, th.maxCategoryTips)) add({ id: 'category:' + c.id, level: 'warn', impact: c.diff, ...inCategory(c.id), title: c.name + ' subió ' + U.pct(c.pct, 0),
         text: 'Pasó de ' + money(c.prev) + ' a ' + money(c.cur) + ': ' + money(c.diff) + ' más que en ' + r.prevLabel + '.', action: 'Revisa sus movimientos y fija un presupuesto cercano a ' + money(c.prev) + '.' });
     }
     return out.sort((a, b) => b.impact - a.impact).slice(0, th.maxRecommendations);
@@ -4271,7 +4289,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return r;
   }
 
-  F.report = { THRESHOLDS, build, reconcile, indicators, fullList, topAndRest, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
+  F.report = { THRESHOLDS, build, reconcile, indicators, fullList, topAndRest, categoryMovements, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -8067,10 +8085,26 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return 'Movimientos del ' + U.dateLabel(c.first) + ' al ' + U.dateLabel(c.last) + ' · ' + c.monthsWithData + ' de ' + c.monthsTotal + (c.monthsTotal === 1 ? ' mes' : ' meses') + ' con datos · ' + nMov(c.count) + '.';
   }
 
+  const TIP_ROWS = 3, TIP_MAX = 10;
+  const ROUTE_LABEL = { cuentas: 'Ver mis cuentas', metas: 'Ir a metas' };
+  const categoryHref = (r, id) => '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(id);
+  /** Movimientos exactos de una recomendación o aviso: al tocar uno se abre ese movimiento. */
+  function tipMovements(r, t) {
+    const list = t.movements || [];
+    if (!list.length) return '';
+    // Sin categoría no hay filtro equivalente en Movimientos: se muestran todos aquí.
+    const shown = t.categoryId ? list.slice(0, TIP_MAX) : list;
+    const rows = l => l.map(x => vh.txRow(x.tx, { date: true }) + (Math.abs(x.amount) !== x.tx.amount ? '<p class="rep-extra">Por revisar: <b>' + ui.amt(Math.abs(x.amount)) + '</b></p>' : '')).join('');
+    const more = shown.slice(TIP_ROWS);
+    return '<div class="rep-tip-tx no-print"><p class="muted small">Toca un movimiento para abrirlo:</p><div class="tx-list">' + rows(shown.slice(0, TIP_ROWS)) + '</div>' +
+      (more.length ? fold('tip-' + t.id, 'Ver ' + more.length + ' más', '<div class="tx-list">' + rows(more) + '</div>') : '') +
+      (list.length > shown.length ? '<a class="link" href="' + esc(categoryHref(r, t.categoryId)) + '">Ver todos los de esta categoría</a>' : '') + '</div>';
+  }
+
   function improve(r) {
-    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + '</li>').join('') + '</ul></div></div>' : '';
-    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' +
-      (t.route ? '<a class="link no-print" href="#/' + t.route + '">Abrir</a>' : '') + '</div></li>').join('') + '</ol>'
+    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + tipMovements(r, n) + '</li>').join('') + '</ul></div></div>' : '';
+    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' + tipMovements(r, t) +
+      (t.route ? '<a class="link no-print" href="#/' + t.route + '">' + (ROUTE_LABEL[t.route] || 'Abrir') + '</a>' : '') + '</div></li>').join('') + '</ol>'
       : '<p class="muted">' + (r.summary.count ? 'Ninguna regla encontró algo por corregir en este período.' : 'Registra movimientos para recibir recomendaciones.') + '</p>';
     return vh.section('Qué mejorar', notes + list, { sub: 'Ordenado por impacto en pesos.' });
   }
@@ -8133,7 +8167,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const o = r.others;
     if (!o.count) return '';
     const n = F.report.THRESHOLDS.othersTop;
-    const href = '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(o.categoryId);
+    const href = categoryHref(r, o.categoryId);
     return vh.section('Qué hay en «' + o.name + '»', '<div class="rep-box">' + txRows(o.list.slice(0, n)) + '</div>' + (o.count > n ? '<p class="no-print"><a class="link" href="' + esc(href) + '">Ver los ' + o.count + '</a></p>' : ''),
       { sub: ui.amt(o.amount) + ' en ' + nMov(o.count) + ' (' + U.pct(o.share, 1) + ' del gasto)' + (o.count > n ? '; se muestran los ' + n + ' más grandes' : '') + '. <span class="no-print">Toca uno para cambiarle la categoría.</span>' });
   }
