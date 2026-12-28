@@ -216,7 +216,7 @@
     const parts = [];
     const add = (id, label, max, ratio, valueTxt, hint) => { if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return; parts.push({ id, label, max, points: Math.round(max * clamp01(ratio)), value: valueTxt, hint }); };
     const sr = m('savingsRate');
-    add('saving', 'Tasa de ahorro', 25, sr === null ? null : sr / 20, sr === null ? '—' : U.pct(sr, 0), 'Meta: 20 % o más del ingreso');
+    add('saving', 'Margen disponible', 25, sr === null ? null : sr / 20, sr === null ? '—' : U.pct(sr, 0), 'Meta: 20 % o más del ingreso');
     const em = m('emergency');
     add('emergency', 'Fondo de emergencia', 20, em === null ? null : em / 6, em === null ? '—' : U.plainNumber(em, 1) + ' meses', 'Meta: 3 a 6 meses de gastos');
     const dti = m('dti');
@@ -257,8 +257,8 @@
     const sr = m('savingsRate');
     if (sr !== null && inc > 0) {
       if (sr < 0) out.push({ level: 'alert', icon: 'alert', title: 'Estás gastando más de lo que ganas', text: 'En los últimos meses tus gastos superan tus ingresos por ' + money(Math.abs(sr) / 100 * inc) + ' al mes. Revisa primero los gustos (' + U.pct(r.wants.pct, 0) + ' de tu ingreso).', impact: Math.abs(sr) / 100 * inc, route: 'ahorro' });
-      else if (sr < 20) out.push({ level: 'tip', icon: 'coins', title: 'Lleva tu ahorro al 20 %', text: 'Hoy ahorras el ' + U.pct(sr, 0) + ' de tu ingreso. Apartar ' + money((20 - sr) / 100 * inc) + ' más al mes, apenas recibas el pago, te pone en la meta.', impact: (20 - sr) / 100 * inc, route: 'metas' });
-      else out.push({ level: 'good', icon: 'check', title: 'Buen nivel de ahorro', text: 'Ahorras el ' + U.pct(sr, 0) + ' de tu ingreso, por encima del 20 % recomendado.', impact: 0 });
+      else if (sr < 20) out.push({ level: 'tip', icon: 'coins', title: 'Lleva tu margen disponible al 20 %', text: 'Hoy tu margen disponible es el ' + U.pct(sr, 0) + ' de tu ingreso. Liberar ' + money((20 - sr) / 100 * inc) + ' más al mes, apenas recibas el pago, te pone en la meta.', impact: (20 - sr) / 100 * inc, route: 'metas' });
+      else out.push({ level: 'good', icon: 'check', title: 'Buen margen disponible', text: 'Te queda el ' + U.pct(sr, 0) + ' de tu ingreso después de gastos, por encima del 20 % recomendado.', impact: 0 });
     }
     const em = m('emergency');
     const avgExp = h.avgExpense6;
