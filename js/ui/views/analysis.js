@@ -40,7 +40,7 @@
     const stats = vh.statPanel([
       ['Ingresos', ui.amt(c.income), mc.isCur && mc.projIncome !== c.income ? 'proyectado ' + esc(U.money(mc.projIncome, { compact: true })) : ui.delta(ma.vsPrev.income.pct) + ' vs ' + esc(ma.prevLabel.split(' (')[0].toLowerCase())],
       ['Gastos', ui.amt(c.expense), mc.isCur ? 'proyectado ' + esc(U.money(mc.projExpense, { compact: true })) : ui.delta(ma.vsPrev.expense.pct, { invert: true }) + ' vs anterior'],
-      ['Tasa de ahorro', mc.projRate === null ? '—' : U.pct(mc.projRate, 1), mc.isCur ? 'proyectada · meta 20 %' : 'meta 20 %'],
+      ['Margen disponible', mc.projRate === null ? '—' : U.pct(mc.projRate, 1), mc.isCur ? 'proyectado · meta 20 %' : 'meta 20 %'],
       mc.isCur ? ['Cupo diario', ui.amt(mc.dailyAllowance), 'para no cerrar en negativo'] : ['Gasto diario', ui.amt(mc.dailyAvg), 'promedio del mes'],
       ['Ahorro e inversión', ui.amt(c.saving + c.investment), 'apartado este mes'],
       ['Patrimonio', c.netWorth === null ? '—' : ui.amt(c.netWorth), c.isCurrent ? 'a hoy' : 'al cierre']
@@ -83,7 +83,7 @@
     const rows = (cmp) => [
       ['Ingresos', cmp.income.cur, cmp.income.prev], Object.assign(['Gastos', cmp.expense.cur, cmp.expense.prev], { invert: true }), ['Balance', cmp.net.cur, cmp.net.prev],
       ['Ahorro', cmp.saving.cur, cmp.saving.prev], ['Inversión', cmp.investment.cur, cmp.investment.prev],
-      Object.assign(['Tasa de ahorro', cmp.savingsRate.cur, cmp.savingsRate.prev], { pct: true })];
+      Object.assign(['Margen disponible', cmp.savingsRate.cur, cmp.savingsRate.prev], { pct: true })];
     let cmpHTML = vh.compareTable(rows(ma.vsPrev), U.monthLabel(key, true), ma.prevLabel.replace(/^(\w+) (\d{4})/, (m, a, b) => a.slice(0, 3).toLowerCase() + ' ' + b.slice(2)));
     if (ma.vsYoy) cmpHTML += '<h3 class="h3">Mismo mes del año anterior</h3>' + vh.compareTable(rows(ma.vsYoy), U.monthLabel(key, true), U.monthLabel(U.addMonthKey(key, -12), true));
     const margin = A.monthMargin(St, key);
@@ -115,7 +115,7 @@
     const kp = '<div class="kpis seven">' +
       vh.kpi('Ingresos totales', ui.amt(t.income), ys.vsPrev ? ui.delta(ys.vsPrev.income.pct) + ' vs ' + (year - 1) : '') +
       vh.kpi('Gastos totales', ui.amt(t.expense), ys.vsPrev ? ui.delta(ys.vsPrev.expense.pct, { invert: true }) + ' vs ' + (year - 1) : '') +
-      vh.kpi('Ahorro (I − G)', ui.amt(t.net, { colored: true }), 'Tasa ' + U.pct(t.savingsRate, 1)) +
+      vh.kpi('Flujo neto (I − G)', ui.amt(t.net, { colored: true }), 'Margen disponible ' + U.pct(t.savingsRate, 1)) +
       vh.kpi('Apartado en ahorro', ui.amt(t.saving), 'movimientos de Ahorro') +
       vh.kpi('Inversión total', ui.amt(t.investment), 'Tasa ' + U.pct(t.investmentRate, 1)) +
       vh.kpi('Crecimiento patrimonial', ui.amt(ys.growth, { colored: true, sign: true }), ys.growthPct === null ? '' : U.signedPct(ys.growthPct, 1) + ' en el año') +
@@ -210,7 +210,7 @@
     const kp = '<div class="kpis six">' +
       vh.kpi('Ahorro del mes', ui.amt(s.saving), 'dinero apartado (movimientos de Ahorro)') +
       vh.kpi('Ahorro del año', ui.amt(ys.saving), year) +
-      vh.kpi('Tasa de ahorro', U.pct(s.savingsRate, 1), '(Ingresos − Gastos) ÷ Ingresos' + (avgRate !== null ? ' · prom. 12m ' + U.pct(avgRate * 100, 0) : '')) +
+      vh.kpi('Margen disponible', U.pct(s.savingsRate, 1), '(Ingresos − Gastos) ÷ Ingresos' + (avgRate !== null ? ' · prom. 12m ' + U.pct(avgRate * 100, 0) : '')) +
       vh.kpi('Tasa de inversión', U.pct(s.investmentRate, 1), 'Inversión ÷ Ingresos') +
       vh.kpi('Ahorro acumulado', ui.amt(nw.savings), 'saldo hoy en cuentas de ahorro') +
       vh.kpi('Flujo neto acumulado', ui.amt(cumNet, { colored: true }), 'suma histórica de Ingresos − Gastos') + '</div>' +
@@ -218,7 +218,7 @@
     const remaining = s.income - s.expense - s.saving - s.investment;
     el.innerHTML = '<div class="page">' + analysisTabs('ahorro') + vh.pageHead('Ahorro y flujo de caja', '', vh.monthPicker(key, 'ahorro')) + kp +
       vh.card('Flujo de caja de ' + U.monthLabel(key).toLowerCase(), '<div data-wf></div><p class="foot-note">Flujo neto = Ingresos − Gastos = ' + esc(U.money(s.net)) + '. Lo que queda tras ahorro e inversión: ' + esc(U.money(remaining)) + '. Las transferencias entre tus cuentas no aparecen aquí.</p>') +
-      '<div class="grid-2">' + vh.card('Flujo neto mensual', '<div data-c1></div>') + vh.card('Tasa de ahorro mensual', '<div data-c2></div>') + '</div>' +
+      '<div class="grid-2">' + vh.card('Flujo neto mensual', '<div data-c1></div>') + vh.card('Margen disponible mensual', '<div data-c2></div>') + '</div>' +
       vh.card('Evolución del dinero ahorrado e invertido', '<div data-c3></div>') + '</div>';
     C.mount(el.querySelector('[data-wf]'), { type: 'waterfall', steps: [
       { name: 'Ingresos', kind: 'start', value: s.income, color: COL.income },
@@ -228,7 +228,7 @@
       { name: 'Queda', kind: 'total', value: 0, color: 'var(--ink-2)' }] });
     const labels = ser.map(r => U.monthLabel(r.key)), short = ser.map(r => U.monthLabel(r.key, true));
     C.mount(el.querySelector('[data-c1]'), { type: 'bar', labels, shortLabels: short, series: [{ name: 'Flujo neto', color: COL.income, negColor: COL.expense, values: ser.map(r => r.net) }] });
-    C.mount(el.querySelector('[data-c2]'), { type: 'line', labels, shortLabels: short, percent: true, series: [{ name: 'Tasa de ahorro', color: COL.saving, values: ser.map(r => r.savingsRate) }] });
+    C.mount(el.querySelector('[data-c2]'), { type: 'line', labels, shortLabels: short, percent: true, series: [{ name: 'Margen disponible', color: COL.saving, values: ser.map(r => r.savingsRate) }] });
     const nws = months.map(k => L.netWorthAt(St, U.monthEnd(k) > U.today() ? U.today() : U.monthEnd(k)));
     C.mount(el.querySelector('[data-c3]'), { type: 'line', labels, shortLabels: short, series: [{ name: 'Ahorrado', color: COL.saving, values: nws.map(n => n.savings) }, { name: 'Invertido', color: COL.invest, values: nws.map(n => n.invested) }] });
   }

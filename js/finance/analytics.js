@@ -108,7 +108,7 @@
     }
     for (const k of ['income', 'expense', 'saving', 'investment', 'investmentWithdrawals', 'principalPaid', 'interestPaid', 'loansReceived', 'loansGiven', 'transfers', 'fixed', 'variable']) s[k] = U.round2(s[k]);
     s.net = U.round2(s.income - s.expense);                               // Flujo neto = Ingresos − Gastos
-    const sr = U.safeDiv(s.income - s.expense, s.income);                 // Tasa de ahorro = (I − G) / I
+    const sr = U.safeDiv(s.income - s.expense, s.income);                 // Margen disponible = (I − G) / I
     s.savingsRate = sr === null ? null : sr * 100;
     const ir = U.safeDiv(s.investment, s.income);                         // Tasa de inversión = Inversión / I
     s.investmentRate = ir === null ? null : ir * 100;
@@ -306,7 +306,7 @@
       const avgRate = U.safeDiv(av.income - av.expense, av.income);
       if (!inProgress && cur.savingsRate !== null && avgRate !== null) {
         const diff = cur.savingsRate - avgRate * 100;
-        if (Math.abs(diff) >= 1) out.push({ dir: diff > 0 ? 'up' : 'down', topic: 'rate', text: 'Tu tasa de ahorro fue ' + U.pct(cur.savingsRate, 0) + ', ' + U.plainNumber(Math.abs(diff), 0) + (Math.round(Math.abs(diff)) === 1 ? ' punto porcentual ' : ' puntos porcentuales ') + (diff > 0 ? 'por encima' : 'por debajo') + ' de tu promedio (' + U.pct(avgRate * 100, 0) + ').' });
+        if (Math.abs(diff) >= 1) out.push({ dir: diff > 0 ? 'up' : 'down', topic: 'rate', text: 'Tu margen disponible fue ' + U.pct(cur.savingsRate, 0) + ', ' + U.plainNumber(Math.abs(diff), 0) + (Math.round(Math.abs(diff)) === 1 ? ' punto porcentual ' : ' puntos porcentuales ') + (diff > 0 ? 'por encima' : 'por debajo') + ' de tu promedio (' + U.pct(avgRate * 100, 0) + ').' });
       }
     }
     // 5. Categorías con aumento sostenido (3 meses completos consecutivos)
@@ -453,7 +453,7 @@
     return {
       basisTxt,
       metrics: [
-        { id: 'savingsRate', label: 'Tasa de ahorro', value: r(b.income - b.expense, b.income), unit: '%', formula: '(Ingresos − Gastos) ÷ Ingresos × 100', inputs: [['Ingresos', b.income], ['Gastos', b.expense]] },
+        { id: 'savingsRate', label: 'Margen disponible', value: r(b.income - b.expense, b.income), unit: '%', formula: '(Ingresos − Gastos) ÷ Ingresos × 100', inputs: [['Ingresos', b.income], ['Gastos', b.expense]] },
         { id: 'investmentRate', label: 'Tasa de inversión', value: r(b.investment, b.income), unit: '%', formula: 'Inversión ÷ Ingresos × 100', inputs: [['Inversión', b.investment], ['Ingresos', b.income]] },
         { id: 'fixedIncome', label: 'Gastos fijos / ingresos', value: r(b.fixed, b.income), unit: '%', formula: 'Gastos fijos ÷ Ingresos × 100', inputs: [['Gastos fijos', b.fixed], ['Ingresos', b.income]] },
         { id: 'variableIncome', label: 'Gastos variables / ingresos', value: r(b.variable, b.income), unit: '%', formula: 'Gastos variables ÷ Ingresos × 100', inputs: [['Gastos variables', b.variable], ['Ingresos', b.income]] },
