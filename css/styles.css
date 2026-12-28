@@ -633,6 +633,7 @@ svg .slice { stroke: var(--surface); stroke-width: 2; }
 .report .tip.warn .tip-ico { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .rep-fold > .rep-line { padding-left: 14px; }
 .rep-notes { display: flex; gap: 10px; background: var(--surface-2); border-radius: var(--r); padding: 12px 14px; font-size: .86rem; }
+.rep-debts tbody th { white-space: normal; min-width: 110px; }
 .rep-notes > div { flex: 1; min-width: 0; }
 .report .tip-body { min-width: 0; }
 .rep-tip-tx { margin: 6px 0; }
@@ -811,6 +812,9 @@ details.more { border-top: 1px solid var(--line-2); padding-top: 12px; }
   .report .tx-title, .report .tx-meta { white-space: normal; }
   .report .rep-fold > summary { list-style: none; color: var(--muted); }
   .report .table-wrap { overflow: visible; }
+  .report .rep-debts { font-size: .76rem; }
+  .report .rep-debts :is(th, td) { padding-left: 4px; padding-right: 4px; }
+  .report .rep-debts tbody th { min-width: 90px; }
   .report :is(.sec-head, .sec-sub, h2, h3, summary) { break-after: avoid; }
   .report :is(.rep-stats, .rep-inds, .rep-notes, .chart-box, .rep-line, .bar-row, .tx-row, .tip, tr) { break-inside: avoid; }
   .report .sec { break-inside: avoid; }
