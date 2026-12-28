@@ -242,6 +242,7 @@
     const out = [], c = r.coverage;
     if (c.monthsTotal > 1 && c.monthsWithData < c.monthsTotal) out.push({ id: 'months', text: 'Hay movimientos en ' + c.monthsWithData + ' de ' + c.monthsTotal + ' meses del período. Los totales pueden estar incompletos.' });
     if (!r.hasPrev) out.push({ id: 'noPrev', text: 'Sin datos de ' + r.prevLabel + ' para comparar: no se puede saber qué categorías subieron.' });
+    else if (!r.comparable) out.push({ id: 'partialPrev', text: 'El período anterior (' + r.prevLabel + ') tiene datos de ' + r.prevMonths + ' mes(es) y este de ' + c.monthsWithData + ': las variaciones no son comparables y no se usan para recomendar.' });
     const txs = A.txInRange(db, r.from, r.cut);
     const noInterest = txs.filter(t => { if (t.type !== 'debt_payment' || L.interestOf(t) > 0) return false; const d = db.get('debts', t.debtId); return d && d.direction === 'payable' && U.num(d.interestRate) > 0; });
     if (noInterest.length) out.push({ id: 'noInterest', count: noInterest.length, text: noInterest.length + ' pago(s) por ' + U.money(U.sum(noInterest, t => t.amount)) + ' a deudas con tasa de interés no tienen intereses registrados: todo cuenta como abono a capital y el gasto queda subestimado.' });
@@ -284,7 +285,7 @@
         action: free >= gap ? 'Tienes ' + money(free) + ' sin asignar después de deudas: mueve ' + money(gap) + ' a ahorro o inversión.'
           : free > 0 ? 'Mueve los ' + money(free) + ' sin asignar y reduce gastos por ' + money(gap - free) + '.' : 'No queda dinero sin asignar después de deudas: reduce gastos antes de aumentar el ahorro.' });
     }
-    if (r.hasPrev) {
+    if (r.comparable) {
       const up = A.categoryComparison(db, s, r.prev).filter(c => c.prev > 0 && c.pct > th.categoryRisePct && !SAVING_CATEGORIES.includes(c.id) &&
         !(othersHigh && c.id === r.others.categoryId) && c.cur >= s.expense * th.categoryMinSharePct / 100);
       for (const c of up.sort((a, b) => b.diff - a.diff).slice(0, th.maxCategoryTips)) add({ id: 'category:' + c.id, level: 'warn', impact: c.diff, route: 'gastos', title: c.name + ' subió ' + U.pct(c.pct, 0),
@@ -313,6 +314,9 @@
     r.incomeRows = topAndRest(r.incomeCategories, th.topRows);
     r.others = othersDetail(db, p.from, cut, s.expense);
     r.months = monthly(db, p.from, cut);
+    // Comparar con un período que tiene menos meses de datos daría subidas falsas.
+    r.prevMonths = r.hasPrev ? monthly(db, p.prevFrom, p.prevTo).withData : 0;
+    r.comparable = r.hasPrev && r.prevMonths >= r.months.withData;
     r.coverage = coverage(db, p.from, cut, r.months);
     r.scheduled = scheduled(db, p.from, p.to, today);
     r.reconciliation = future ? null : reconcile(db, p.from, cut);

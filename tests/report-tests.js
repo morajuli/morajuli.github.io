@@ -121,11 +121,15 @@ ok(r.incomeCategories.some(x => x.name === 'Sin fuente' && x.amount === 9.99), '
 
 // ---------- Otros y recomendaciones ----------
 r = year({ transactions: [inc(1000, '2026-02-01'), exp(20, '2026-02-02', { categoryId: 'cat_otros' }), exp(80, '2026-02-03', { categoryId: 'cat_otros' }), exp(100, '2026-02-04'), exp(60, '2026-02-05', { categoryId: 'cat_ahorro' }), exp(50, '2025-02-04')] });
+ok(r.comparable, 'mismos meses con datos: comparable');
 eq([r.others.amount, r.others.list.map(x => x.amount)], [100, [80, 20]], 'detalle de Otros de mayor a menor');
 eq(r.recommendations.map(x => [x.id, x.impact]), [['others', 100], ['savings', 100], ['savingAsExpense', 60], ['category:cat_alimentacion', 50]], 'recomendaciones ordenadas por impacto');
 ok(r.recommendations.every(x => /\$/.test(x.text) && x.action), 'cada recomendación trae cifra y acción');
 ok(!ids(year({ transactions: [inc(1000, '2026-02-01'), exp(5, '2026-02-02', { categoryId: 'cat_otros' }), exp(95, '2026-02-02')] })).includes('others'), '"Otros" de 5 % exacto no se marca');
 eq(year({ transactions: [inc(1000, '2026-02-01'), exp(80, '2026-02-02', { categoryId: 'cat_otros' })] }, { maxRecommendations: 1 }).recommendations.length, 1, 'umbrales configurables');
+
+r = year({ transactions: [exp(100, '2026-02-04'), exp(100, '2026-03-04'), exp(50, '2025-02-04')] });
+ok(!r.comparable && r.notes.some(n => n.id === 'partialPrev') && !ids(r).some(i => i.startsWith('category:')), 'período anterior con menos meses: avisa y no recomienda por categoría');
 
 // ---------- Exportación ----------
 const db = make({ transactions: [inc(1000, '2026-02-01', { description: 'Nómina; ficticia' })] });

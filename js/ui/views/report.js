@@ -52,12 +52,13 @@
   function fold(id, summaryHTML, body) {
     return '<details class="rep-fold" data-fold="' + id + '"' + (opened.has(id) ? ' open' : '') + '><summary>' + summaryHTML + '</summary>' + body + '</details>';
   }
-  function txRows(list) { return '<div class="tx-list">' + list.map(x => vh.txRow(x.tx || x, { date: true })).join('') + '</div>'; }
+  /** `note`: texto antes del monto que importa cuando no es el valor total del movimiento. */
+  function txRows(list, note) { return '<div class="tx-list">' + list.map(x => vh.txRow(x.tx || x, { date: true }) + (note ? '<p class="rep-extra">' + note + ': <b>' + ui.amt(x.amount) + '</b></p>' : '')).join('') + '</div>'; }
   const nMov = n => n + ' movimiento' + (n === 1 ? '' : 's');
 
   function headline(r) {
     const s = r.summary;
-    const vs = (k, invert) => (!r.hasPrev ? '' : r.vs[k].pct === null ? 'antes ' + esc(U.money(r.vs[k].prev)) : ui.delta(r.vs[k].pct, { invert }) + ' vs ' + esc(r.prevLabel));
+    const vs = (k, invert) => (!r.hasPrev ? '' : !r.comparable ? esc(r.prevLabel) + ': ' + esc(U.money(r.vs[k].prev)) : r.vs[k].pct === null ? 'antes ' + esc(U.money(r.vs[k].prev)) : ui.delta(r.vs[k].pct, { invert }) + ' vs ' + esc(r.prevLabel));
     return vh.statPanel([
       ['Ingresos', ui.amt(s.income), vs('income')], ['Gastos', ui.amt(s.expense), vs('expense', true)],
       ['Flujo neto', ui.amt(s.net, { colored: true }), 'ingresos − gastos'],
@@ -95,7 +96,7 @@
     const c = r.reconciliation;
     if (!c) return vh.section('Conciliación del patrimonio', '<p class="muted">El período aún no empieza.</p>');
     const items = (id, x) => (x.items.length ? fold(id, 'Ver detalle (' + x.items.length + ')', x.items.map(i => line(i.name, signed(i.amount), KIND[i.kind] + (i.date ? ' · ' + esc(U.dateLabel(i.date)) : ''))).join('')) : '');
-    const affected = (id, label, x, note) => (x.amount || x.movements.length ? line(label, signed(x.amount), note) + (x.movements.length ? fold(id, 'Ver ' + nMov(x.movements.length) + ' por revisar', txRows(x.movements)) : '') : '');
+    const affected = (id, label, x, note, extra) => (x.amount || x.movements.length ? line(label, signed(x.amount), note) + (x.movements.length ? fold(id, 'Ver ' + nMov(x.movements.length) + ' por revisar', txRows(x.movements, extra)) : '') : '');
     const cols = [['Activos', [['Cuentas', 'spending'], ['Efectivo', 'cash'], ['Ahorros', 'savings'], ['Inversiones', 'invested'], ['Por cobrar', 'receivables'], ['Otros activos', 'otherAssets']], 'assets'],
       ['Deudas', [['Tarjetas y sobregiros', 'cardDebt'], ['Créditos', 'debts'], ['Otros pasivos', 'otherLiabilities']], 'liabilities']];
     const balance = '<div class="rep-cols">' + cols.map(([title, rows, k]) => '<div class="rep-box"><h3>' + title + '</h3>' +
@@ -106,11 +107,11 @@
       line('Flujo neto', signed(c.flow), 'Ingresos − gastos del período') +
       line('Saldos iniciales y ajustes', signed(c.opening.amount), 'Lo que ya tenías o debías al registrar cada cuenta, deuda o inversión en el período. Los ajustes de saldo se guardan aquí.') + items('opening', c.opening) +
       line('Valorización', signed(c.valuation.amount), 'Cambio de valor de inversiones y otros activos') + items('valuation', c.valuation) +
-      affected('overpaid', 'Pagos mayores que el saldo de una deuda', c.overpaid, 'Salieron de tu cuenta, pero la deuda no baja de 0') +
-      affected('overdrawn', 'Retiros mayores que el valor de una inversión', c.overdrawn, 'Entraron a tu cuenta, pero la inversión no baja de 0') +
-      affected('foreign', 'Operaciones entre monedas', c.foreign, 'Cambian el patrimonio sin pasar por el flujo. No hay conversión de moneda.') +
+      affected('overpaid', 'Pagos mayores que el saldo de una deuda', c.overpaid, 'Salieron de tu cuenta, pero la deuda no baja de 0', 'Exceso sobre el saldo') +
+      affected('overdrawn', 'Retiros mayores que el valor de una inversión', c.overdrawn, 'Entraron a tu cuenta, pero la inversión no baja de 0', 'Exceso sobre el valor') +
+      affected('foreign', 'Operaciones entre monedas', c.foreign, 'Cambian el patrimonio sin pasar por el flujo. No hay conversión de moneda.', 'Efecto en el patrimonio') +
       line('Diferencia sin explicar', ui.amt(c.unexplained, { sign: true }), Math.abs(c.unexplained) < 0.01 ? 'Todo el cambio está explicado' : 'Falta un registro o hay un dato por corregir', c.unexplained ? 'alert' : '') +
-      (c.unexplained && c.suspects.length ? fold('suspects', 'Ver ' + nMov(c.suspects.length) + ' con cuenta, deuda o inversión faltante', txRows(c.suspects)) : '') +
+      (c.unexplained && c.suspects.length ? fold('suspects', 'Ver ' + nMov(c.suspects.length) + ' con cuenta, deuda o inversión faltante', txRows(c.suspects, 'Efecto sin explicar')) : '') +
       line('Patrimonio final', ui.amt(c.endNW, { colored: true }), 'al ' + esc(U.dateLabel(c.to)), 'total') + '</div>' + balance);
   }
 
@@ -155,7 +156,7 @@
   }
 
   function reportHTML(r, label) {
-    const partial = r.isCut && !r.future ? ' El período no ha terminado: las cifras van hasta hoy' + (r.hasPrev ? ' y se comparan con el período anterior completo.' : '.') : '';
+    const partial = r.isCut && !r.future ? ' El período no ha terminado: las cifras van hasta hoy' + (r.comparable ? ' y se comparan con el período anterior completo.' : '.') : '';
     return '<article class="report"><header class="rep-head"><h2>Informe · ' + esc(label) + '</h2><p>' + esc(U.dateLabel(r.from)) + ' al ' + esc(U.dateLabel(r.future ? r.to : r.cut)) + ' · Generado el ' + esc(U.dateLabel(U.today())) + '</p>' +
       '<p>' + esc(coverageText(r)) + esc(partial) + '</p>' + (r.hasPrev ? '' : '<p><b>Sin datos de ' + esc(r.prevLabel) + ' para comparar.</b></p>') + '</header>' +
       headline(r) + improve(r) + indicators(r) + reconciliation(r) + evolution(r) +
