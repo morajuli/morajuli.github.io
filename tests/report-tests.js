@@ -196,6 +196,20 @@ eq([m.slice(0, 3), flows(m[3])], [[1000, 1000, 1000], [-100, 0, 0, 0]], 'devoluc
 m = both(withCard([buy(100, '2026-02-02'), toCard(100, '2026-02-05'), inc(100, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
 eq([m[0] === m[1], flows(m[3])], [true, [100, 100, 0, 0]], 'devolución después de pagar: queda como saldo a favor');
 
+// ---------- Cupo diario: la misma compra a crédito se resta una sola vez ----------
+const OCT = '2026-10-0';
+/** Cupo de un mes con ingreso de 1.000: (1.000 − lo que ya se comprometió) ÷ 17 días que quedan. */
+const quota = (tx, o) => F.advisor.monthClose(make(Object.assign({ accounts: [acc('A', 0), card()], debts: [debt(0)], transactions: [inc(1000, OCT + '1')].concat(tx) }, o))).dailyAllowance;
+const daily = v => U.round2(v / 17), none = { nature: 'fixed' }; // gasto fijo: sin ritmo variable que proyectar
+eq(quota([exp(100, OCT + '2', Object.assign({ accountId: 'T' }, none)), toCard(100, OCT + '5')]), daily(900), 'cupo: tarjeta como cuenta, compra y pago');
+eq(quota([loan(100, OCT + '2'), exp(100, OCT + '2', none), pay(100, OCT + '5')]), daily(900), 'cupo: deuda con desembolso, compra y pago');
+eq(quota([exp(100, OCT + '2', none), pay(100, OCT + '5')], { debts: [debt(300)] }), daily(800), 'cupo: sin desembolso registrado');
+eq(quota([exp(100, OCT + '2', Object.assign({ accountId: 'T' }, none))]), daily(900), 'cupo: la compra con tarjeta sin pagar sí lo baja');
+eq([quota([loan(500, OCT + '2')]), quota([{ type: 'transfer', amount: 200, date: OCT + '5', accountId: 'T', toAccountId: 'A' }])], [daily(1000), daily(1000)], 'cupo: ni un préstamo ni un avance lo suben');
+eq(quota([toCard(150, OCT + '5')], { accounts: [acc('A', 0), card({ initialBalance: -400 })] }), daily(850), 'cupo: pagar deuda anterior de la tarjeta lo baja');
+eq(quota([exp(100, '2026-09-20', { accountId: 'T' }), inc(100, OCT + '6', { accountId: 'T', categoryId: 'cat_otros_ing' })], {}) <= daily(1000), true, 'cupo: una devolución de otro mes no lo sube');
+eq(quota([loan(100, OCT + '2'), exp(100, OCT + '2', none)], { recurring: [{ id: 'r', name: 'Pago ficticio', type: 'debt_payment', amount: 100, accountId: 'A', debtId: 'D', frequency: 'monthly', nextDate: '2026-10-20', startDate: '2026-10-20', anchorDay: 20, active: true }] }), daily(900), 'cupo: el pago programado de esa compra tampoco se resta dos veces');
+
 // ---------- Exportación ----------
 const db = make({ transactions: [inc(1000, '2026-02-01', { description: 'Nómina; ficticia' })] });
 const csv = IO.parseCSV(IO.transactionsCSV(db, A.filterTransactions(db, { from: '2026-01-01', to: '2026-12-31' }).reverse())).rows;

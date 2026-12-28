@@ -82,7 +82,11 @@
     if (isCur && av.months && incomeConfirmed < av.income * 0.9) { projIncome = av.income; incomeEstimated = true; }
     projIncome = U.round2(projIncome);
 
-    const committed = U.round2(s.saving + s.investment + s.principalPaid + sch.saving + sch.debt);
+    // La deuda nueva compensa los abonos (esa compra ya se restó como gasto), pero nunca aumenta el
+    // cupo: comprar a crédito o recibir un préstamo no es dinero disponible para gastar.
+    const debts = A.debtTable(db, s.from, s.to).total;
+    const debtOut = Math.max(0, debts.paid + sch.debt - debts.added);
+    const committed = U.round2(s.saving + s.investment + sch.saving + debtOut);
     const projNet = U.round2(projIncome - projExpense);
     const projRate = projIncome > 0 ? projNet / projIncome * 100 : null;
 
