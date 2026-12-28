@@ -170,59 +170,6 @@
     return r;
   }
 
-  // ---------------- Deudas del período ----------------
-  /** Recorre una tarjeta registrada como cuenta: su deuda es el saldo negativo. */
-  function cardWalk(db, card, from, to) {
-    const owed = b => Math.max(0, U.round2(-b));
-    const start = L.accountBalance(db, card.id, U.addDays(from, -1));
-    const w = { start: owed(start), registered: 0, added: 0, paid: 0, interest: 0 };
-    let balance = start, pending = inside(card.openedAt, from, to);
-    const register = () => { const before = owed(balance); balance += U.num(card.initialBalance); w.registered = owed(balance) - before; pending = false; };
-    for (const tx of A.txInRange(db, from, to)) {
-      if (pending && tx.date >= card.openedAt) register();
-      const delta = U.sum(L.accountEffects(tx, db).filter(e => e.accountId === card.id), e => e.delta);
-      if (!delta) continue;
-      const step = owed(balance + delta) - owed(balance);
-      balance += delta;
-      if (step > 0) w.added += step; else w.paid -= step;
-      if (tx.type === 'expense' && tx.categoryId === S.INTEREST_CATEGORY && U.normalizeText(tx.subcategory || '').startsWith('interes')) w.interest += tx.amount;
-    }
-    if (pending) register();
-    return w;
-  }
-
-  /**
-   * Lo que debes, deuda por deuda: saldo inicial + deuda nueva − abonos = saldo.
-   *  · Deudas: deuda nueva = desembolsos (Préstamo recibido); abonos = pagos sin intereses.
-   *  · Tarjetas registradas como cuenta: deuda nueva = lo comprado con ella; abonos = lo que entra a ella.
-   * El saldo que ya traía una deuda registrada en el período va en `opening`, nunca en deuda nueva.
-   */
-  function debtTable(db, from, to) {
-    const rows = [];
-    const add = (rec, kind, w, balance, extra) => {
-      const row = Object.assign({ id: rec.id, kind, name: rec.name, opening: U.round2(w.start + w.registered), registered: U.round2(w.registered), added: U.round2(w.added), paid: U.round2(w.paid), interest: U.round2(w.interest), balance, rate: null, payment: null, paymentIsMinimum: false }, extra);
-      // Pagos de más (el saldo no baja de 0) o pagos desde otra moneda: se avisa, no se fuerza.
-      row.gap = U.round2(row.balance - (row.opening + row.added - row.paid));
-      if (row.opening || row.added || row.paid || row.interest || row.balance) rows.push(row);
-    };
-    if (from <= to) {
-      const list = A.txInRange(db, from, to), base = U.getBaseCurrency();
-      const flows = txs => ({ added: U.sum(txs, t => (t.type === 'loan_received' ? t.amount : 0)), paid: U.sum(txs, t => (t.type === 'debt_payment' ? t.amount - L.interestOf(t) : 0)), interest: U.sum(txs, L.interestOf) });
-      for (const d of db.all('debts')) {
-        if (d.direction !== 'payable') continue;
-        const w = Object.assign({ start: L.debtBalanceAt(db, d, U.addDays(from, -1)), registered: inside(d.startDate, from, to) ? U.num(d.openingBalance) : 0 }, flows(list.filter(t => t.debtId === d.id)));
-        const minimum = d.kind === 'revolving' && !d.archived ? L.revolvingPlan(db, d, to).minimum : 0;
-        add(d, 'debt', w, L.debtBalanceAt(db, d, to), { rate: d.interestRate === undefined || d.interestRate === '' ? null : d.interestRate, payment: Math.max(U.num(d.monthlyPayment), minimum) || null, paymentIsMinimum: minimum > U.num(d.monthlyPayment) });
-      }
-      for (const a of db.all('accounts')) if (a.type === 'credit_card' && a.currency === base) add(a, 'card', cardWalk(db, a, from, to), Math.max(0, U.round2(-L.accountBalance(db, a.id, to))));
-      const orphan = flows(list.filter(t => (t.type === 'loan_received' || t.type === 'debt_payment') && !db.get('debts', t.debtId)));
-      add({ id: null, name: 'Sin deuda asociada' }, 'orphan', Object.assign({ start: 0, registered: 0 }, orphan), 0);
-    }
-    rows.sort((a, b) => b.balance - a.balance || b.paid - a.paid);
-    const t = k => U.round2(U.sum(rows, r => r[k]));
-    return { rows, total: { opening: t('opening'), registered: t('registered'), added: t('added'), paid: t('paid'), interest: t('interest'), balance: t('balance') } };
-  }
-
   // ---------------- Indicadores ----------------
   /**
    * Una compra a crédito ya se restó como gasto; su pago se resta como abono. La deuda nueva
@@ -231,7 +178,7 @@
   function indicators(db, s) {
     const allocated = U.round2(s.saving + s.investment);
     const unassigned = U.round2(s.net - allocated);
-    const debts = debtTable(db, s.from, s.to).total;
+    const debts = A.debtTable(db, s.from, s.to).total;
     return {
       marginPct: pctOf(s.net, s.income),
       savingsPct: pctOf(allocated, s.income),
@@ -398,7 +345,7 @@
     // Comparar con un período que tiene menos meses de datos daría subidas falsas.
     r.prevMonths = r.hasPrev ? monthly(db, p.prevFrom, p.prevTo).withData : 0;
     r.comparable = r.hasPrev && r.prevMonths >= r.months.withData;
-    r.debts = debtTable(db, p.from, cut);
+    r.debts = A.debtTable(db, p.from, cut);
     r.coverage = coverage(db, p.from, cut, r.months);
     r.scheduled = scheduled(db, p.from, p.to, today);
     r.reconciliation = future ? null : reconcile(db, p.from, cut);
@@ -407,5 +354,5 @@
     return r;
   }
 
-  F.report = { THRESHOLDS, build, reconcile, debtTable, indicators, fullList, topAndRest, categoryMovements, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
+  F.report = { THRESHOLDS, build, reconcile, indicators, fullList, topAndRest, categoryMovements, othersDetail, monthly, coverage, scheduled, dataNotes, recommendations, netWorthEffect };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

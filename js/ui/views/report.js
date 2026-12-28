@@ -105,7 +105,7 @@
       '<div class="rep-box">' + line('Flujo neto', ui.amt(s.net)) + line('Ahorro', ui.amt(-s.saving)) + line('Inversión', ui.amt(-s.investment)) +
       line('Dinero sin asignar', ui.amt(i.unassigned), 'Flujo neto − ahorro − inversión', 'total') +
       line('Abonos a capital de deudas', ui.amt(-i.principalPaid), 'No son gasto: bajan lo que debes. Incluyen los pagos a tarjetas.') +
-      line('Deuda nueva del período', ui.amt(i.newDebt), 'Compras a crédito y desembolsos. Se suma porque esas compras ya se restaron como gasto.') +
+      line('Deuda nueva del período', ui.amt(i.newDebt), 'Compras a crédito, avances y desembolsos, menos devoluciones. Se suma porque esas compras ya se restaron como gasto.') +
       line('Sin asignar después de deudas', ui.amt(i.unassignedAfterDebt, { colored: true }), '', 'total') + '</div>');
   }
 
@@ -140,6 +140,7 @@
     const gaps = d.rows.filter(x => Math.abs(x.gap) > 0.01), overdraft = U.round2(r.reconciliation.end.cardDebt - U.sum(d.rows.filter(x => x.kind === 'card'), x => x.balance));
     const notes = ['Saldo inicial + deuda nueva − abonos = saldo. Los saldos que ya traías al registrar una deuda están en el saldo inicial, no en deuda nueva.']
       .concat(d.rows.some(x => x.kind === 'card') ? ['Las tarjetas registradas como cuenta no guardan tasa ni cuota. Sus intereses cargados ya están dentro de deuda nueva.'] : [],
+        t.refunded ? ['La deuda nueva ya descuenta ' + U.money(t.refunded) + ' de devoluciones en tarjetas.'] : [],
         gaps.map(x => x.name + ' no cuadra por ' + U.money(Math.abs(x.gap)) + ': hay pagos mayores que el saldo, pagos desde otra moneda o movimientos sin deuda. Revisa la conciliación.'),
         overdraft > 0.01 ? ['No incluye ' + U.money(overdraft) + ' de sobregiros en otras cuentas.'] : []);
     return vh.section('Deudas', '<div class="rep-box table-wrap" tabindex="0" role="region" aria-label="Tabla de deudas"><table class="tbl rep-debts"><thead><tr><th>Deuda</th><th>Saldo inicial</th><th>Deuda nueva</th><th>Abonos</th><th>Intereses</th><th>' + (r.isCut ? 'Saldo actual' : 'Saldo al cierre') + '</th><th>Tasa EA</th><th>Cuota</th></tr></thead><tbody>' +

@@ -171,6 +171,31 @@ eq(r.debts.rows.map(x => [x.balance, x.gap, x.rate, x.payment, x.added]), [[0, 2
 r = year({ debts: [debt(300, { kind: 'credit_card' }), debt(80, { id: 'R', direction: 'receivable' })], transactions: [exp(100, '2026-02-02', { paymentMethod: 'Tarjeta de crédito' }), pay(100, '2026-03-01')] });
 eq([r.notes.find(n => n.id === 'cardFromBank').movements.map(m => m.tx.id), r.debts.rows.map(x => x.id)], [['t0'], ['D']], 'avisa compra con tarjeta descontada del banco; lo que te deben no es deuda');
 
+// ---------- El margen del mes (página Mes) coincide con Informes ----------
+const FEB = { from: '2026-02-01', to: '2026-02-28', prevFrom: '2026-01-01', prevTo: '2026-01-31' };
+/** Mismo mes en ambos lados: [margen, sin asignar después de deudas, saldo del banco]. */
+const both = t => { const d = make(t), x = X.build(d, FEB); return [A.monthMargin(d, '2026-02').margin, x.indicators.unassignedAfterDebt, L.accountBalance(d, 'A', FEB.to), x]; };
+const withCard = tx => ({ accounts: [acc('A', 0), card()], transactions: [inc(1000, '2026-02-01')].concat(tx) });
+const buy = (amount, date) => exp(amount, date, { accountId: 'T' });
+const toCard = (amount, date) => ({ type: 'transfer', amount, date, toAccountId: 'T' });
+let m = both(withCard([buy(100, '2026-02-02'), toCard(100, '2026-02-20')]));
+eq(m.slice(0, 3), [900, 900, 900], 'margen = Informes: tarjeta como cuenta');
+m = both({ debts: [debt(0)], transactions: [inc(1000, '2026-02-01'), loan(100, '2026-02-02'), exp(100, '2026-02-02'), pay(100, '2026-02-20')] });
+eq(m.slice(0, 3), [900, 900, 900], 'margen = Informes: deuda con desembolso, compra y pago');
+m = both({ debts: [debt(300)], transactions: [inc(1000, '2026-02-01'), exp(100, '2026-02-02', { paymentMethod: 'Tarjeta de crédito' }), pay(100, '2026-02-20')] });
+eq(m.slice(0, 3), [800, 800, 800], 'margen = Informes: sin desembolso registrado');
+
+// ---------- Avance en efectivo y devolución ----------
+const flows = x => { const w = x.debts.rows[0]; return [w.added, w.paid, w.balance, w.gap]; };
+m = both(withCard([{ type: 'transfer', amount: 200, date: '2026-02-05', accountId: 'T', toAccountId: 'A' }]));
+eq([m.slice(0, 3), flows(m[3])], [[1200, 1200, 1200], [200, 0, 200, 0]], 'avance desde tarjeta: es deuda nueva');
+m = both(withCard([buy(100, '2026-02-02'), inc(40, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m.slice(0, 3), flows(m[3]), m[3].debts.total.refunded], [[1000, 1000, 1000], [60, 0, 60, 0], 40], 'devolución: baja la deuda nueva y no es abono');
+m = both(withCard([buy(100, '2026-01-20'), inc(100, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m.slice(0, 3), flows(m[3])], [[1000, 1000, 1000], [-100, 0, 0, 0]], 'devolución de una compra de otro mes: deuda nueva negativa, sin abono');
+m = both(withCard([buy(100, '2026-02-02'), toCard(100, '2026-02-05'), inc(100, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m[0] === m[1], flows(m[3])], [true, [100, 100, 0, 0]], 'devolución después de pagar: queda como saldo a favor');
+
 // ---------- Exportación ----------
 const db = make({ transactions: [inc(1000, '2026-02-01', { description: 'Nómina; ficticia' })] });
 const csv = IO.parseCSV(IO.transactionsCSV(db, A.filterTransactions(db, { from: '2026-01-01', to: '2026-12-31' }).reverse())).rows;
@@ -188,6 +213,8 @@ ok(['fecha', 'tipo', 'categoria', 'cuenta', 'descripcion', 'valor'].every(h => c
     ok(Math.abs(x.reconciliation.unexplained) < 0.01, 'demo ' + k + ': concilia', x.reconciliation.unexplained);
     const overdraft = U.sum(St.all('accounts').filter(a => a.type !== 'credit_card' && a.currency === 'COP'), a => Math.max(0, -L.accountBalance(St, a.id, x.cut)));
     ok(x.debts.rows.every(d => Math.abs(d.gap) < 0.01) && Math.abs(x.debts.total.balance - x.reconciliation.end.debts + overdraft - x.reconciliation.end.cardDebt) < 0.01, 'demo ' + k + ': la tabla de deudas cuadra con el patrimonio', x.debts);
+    const mm = A.monthMargin(St, k);
+    if (k < U.currentMonthKey()) ok(Math.abs(mm.margin - mm.scheduledIn + mm.scheduled + mm.goalsPending - x.indicators.unassignedAfterDebt) < 0.01, 'demo ' + k + ': margen del mes = Informes (sin programados ni metas)', mm);
     ok(full(x.expenseRows) === x.summary.expense && full(x.incomeRows) === x.summary.income, 'demo ' + k + ': categorías y fuentes completas');
   }
   ok(months > 6, 'demo cubre varios meses', months);
