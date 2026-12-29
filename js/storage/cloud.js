@@ -93,8 +93,7 @@
         if (first) return ready();
         // Cambios hechos en OTRO dispositivo (no los nuestros pendientes).
         if (!snap.metadata.hasPendingWrites && snap.docChanges().length) {
-          clearTimeout(self._remoteTimer);
-          self._remoteTimer = setTimeout(() => self.onRemote(), 250);
+          self.refresh();
         }
       };
       this.unsubs.push(this.fs.onSnapshot(this._dataCol(), { includeMetadataChanges: true }, (s) => handle('data', s), fail));
@@ -102,7 +101,17 @@
     });
     return this.opened;
   };
-  P.close = function () { for (const u of this.unsubs) { try { u(); } catch (_) {} } this.unsubs = []; this.opened = null; };
+  /** Avisa a la app que recargue. `remotePending` indica que aún no lo ha hecho. */
+  P.refresh = function () {
+    clearTimeout(this._remoteTimer);
+    const run = this._remoteRun = {};
+    this.remotePending = true;
+    this._remoteTimer = setTimeout(() => {
+      const end = () => { if (this._remoteRun === run) this.remotePending = false; };
+      Promise.resolve(this.onRemote()).then(end, end);
+    }, 250);
+  };
+  P.close = function () { clearTimeout(this._remoteTimer); for (const u of this.unsubs) { try { u(); } catch (_) {} } this.unsubs = []; this.opened = null; };
 
   P._applyData = function (snap) {
     for (const s of this.stores) if (s !== 'transactions') this.data[s] = new Map();
@@ -172,6 +181,14 @@
   P.getAll = function (store) { return Promise.resolve([...this.data[store].values()].map(clone)); };
   P.put = function (store, rec) { return this.bulkPut(store, [rec]); };
   P.bulkPut = function (store, recs) { const g = this._group(); this._stage(g, store, recs, []); return this._flush(g); };
+  /** Guarda un registro junto con otra escritura, todo en UN lote. La promesa espera al servidor. */
+  P.putWith = function (store, rec, extra) {
+    const g = this._group(), b = this.fs.writeBatch(this.db);
+    this._stage(g, store, [rec], []);
+    for (const x of g.values()) b.set(x.ref, { items: x.items }, { mergeFields: x.fields });
+    extra(b);
+    return b.commit();
+  };
   P.delete = function (store, id) { return this.bulkDelete(store, [id]); };
   P.bulkDelete = function (store, ids) { const g = this._group(); this._stage(g, store, [], ids); return this._flush(g); };
   P.batch = function (ops) { const g = this._group(); for (const o of ops) this._stage(g, o.store, o.put, o.del); return this._flush(g); };
@@ -315,6 +332,7 @@
     async google() { const p = new this.sdk.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return (await this.sdk.signInWithPopup(this.auth, p)).user; },
     /** Cierra sesión y borra la copia local de la nube de este dispositivo (privacidad). */
     async signOut() {
+      if (F.inbox) F.inbox.stop();
       if (this.adapter) this.adapter.close();
       try { await this.sdk.signOut(this.auth); } catch (_) {}
       try { await this.sdk.terminate(this.db); await this.sdk.clearIndexedDbPersistence(this.db); } catch (e) { console.warn(e); }

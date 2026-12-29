@@ -95,8 +95,11 @@
       return v(rec, this.ctx());
     },
 
-    /** Crea o actualiza un registro después de validarlo. Devuelve el registro guardado. */
-    async save(store, record) {
+    /**
+     * Crea o actualiza un registro después de validarlo. Devuelve el registro guardado.
+     * write(rec): opcional, reemplaza la escritura normal (la bandeja la une al borrado del mensaje).
+     */
+    async save(store, record, write) {
       const rec = U.deepClone(record);
       const isNew = !rec.id || !this.index[store].has(rec.id);
       if (!rec.id) rec.id = U.uid(store.slice(0, 3));
@@ -105,7 +108,7 @@
       const nowIso = new Date().toISOString();
       if (isNew) rec.createdAt = rec.createdAt || nowIso;
       rec.updatedAt = nowIso;
-      await this.adapter.put(store, rec);
+      if (write) write(rec); else await this.adapter.put(store, rec);
       this._upsertCache(store, rec);
       this.emit({ store, action: isNew ? 'create' : 'update', id: rec.id });
       return rec;
