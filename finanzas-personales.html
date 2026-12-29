@@ -1069,6 +1069,16 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
 [hidden] { display: none !important; }
 
+/* Bandeja de mensajes del banco */
+[data-inbox-block]:empty { display: none; }
+.msg-info { grid-column: 1 / -1; min-width: 0; }
+.msg-info .badge { white-space: normal; border-radius: 10px; }
+.msg-text { margin: 6px 0 2px; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.msg-state { font-size: .9rem; }
+.copy-row { margin: 12px 0; }
+.copy-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.copy-row code { display: block; padding: 10px 12px; max-height: 130px; overflow: auto; overflow-wrap: anywhere; user-select: all; }
+
 </style>
 </head>
 <body class="booting">
@@ -2038,8 +2048,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         if (first) return ready();
         // Cambios hechos en OTRO dispositivo (no los nuestros pendientes).
         if (!snap.metadata.hasPendingWrites && snap.docChanges().length) {
-          clearTimeout(self._remoteTimer);
-          self._remoteTimer = setTimeout(() => self.onRemote(), 250);
+          self.refresh();
         }
       };
       this.unsubs.push(this.fs.onSnapshot(this._dataCol(), { includeMetadataChanges: true }, (s) => handle('data', s), fail));
@@ -2047,7 +2056,17 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     });
     return this.opened;
   };
-  P.close = function () { for (const u of this.unsubs) { try { u(); } catch (_) {} } this.unsubs = []; this.opened = null; };
+  /** Avisa a la app que recargue. `remotePending` indica que aún no lo ha hecho. */
+  P.refresh = function () {
+    clearTimeout(this._remoteTimer);
+    const run = this._remoteRun = {};
+    this.remotePending = true;
+    this._remoteTimer = setTimeout(() => {
+      const end = () => { if (this._remoteRun === run) this.remotePending = false; };
+      Promise.resolve(this.onRemote()).then(end, end);
+    }, 250);
+  };
+  P.close = function () { clearTimeout(this._remoteTimer); for (const u of this.unsubs) { try { u(); } catch (_) {} } this.unsubs = []; this.opened = null; };
 
   P._applyData = function (snap) {
     for (const s of this.stores) if (s !== 'transactions') this.data[s] = new Map();
@@ -2117,6 +2136,14 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   P.getAll = function (store) { return Promise.resolve([...this.data[store].values()].map(clone)); };
   P.put = function (store, rec) { return this.bulkPut(store, [rec]); };
   P.bulkPut = function (store, recs) { const g = this._group(); this._stage(g, store, recs, []); return this._flush(g); };
+  /** Guarda un registro junto con otra escritura, todo en UN lote. La promesa espera al servidor. */
+  P.putWith = function (store, rec, extra) {
+    const g = this._group(), b = this.fs.writeBatch(this.db);
+    this._stage(g, store, [rec], []);
+    for (const x of g.values()) b.set(x.ref, { items: x.items }, { mergeFields: x.fields });
+    extra(b);
+    return b.commit();
+  };
   P.delete = function (store, id) { return this.bulkDelete(store, [id]); };
   P.bulkDelete = function (store, ids) { const g = this._group(); this._stage(g, store, [], ids); return this._flush(g); };
   P.batch = function (ops) { const g = this._group(); for (const o of ops) this._stage(g, o.store, o.put, o.del); return this._flush(g); };
@@ -2260,6 +2287,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     async google() { const p = new this.sdk.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return (await this.sdk.signInWithPopup(this.auth, p)).user; },
     /** Cierra sesión y borra la copia local de la nube de este dispositivo (privacidad). */
     async signOut() {
+      if (F.inbox) F.inbox.stop();
       if (this.adapter) this.adapter.close();
       try { await this.sdk.signOut(this.auth); } catch (_) {}
       try { await this.sdk.terminate(this.db); await this.sdk.clearIndexedDbPersistence(this.db); } catch (e) { console.warn(e); }
@@ -2374,8 +2402,11 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       return v(rec, this.ctx());
     },
 
-    /** Crea o actualiza un registro después de validarlo. Devuelve el registro guardado. */
-    async save(store, record) {
+    /**
+     * Crea o actualiza un registro después de validarlo. Devuelve el registro guardado.
+     * write(rec): opcional, reemplaza la escritura normal (la bandeja la une al borrado del mensaje).
+     */
+    async save(store, record, write) {
       const rec = U.deepClone(record);
       const isNew = !rec.id || !this.index[store].has(rec.id);
       if (!rec.id) rec.id = U.uid(store.slice(0, 3));
@@ -2384,7 +2415,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       const nowIso = new Date().toISOString();
       if (isNew) rec.createdAt = rec.createdAt || nowIso;
       rec.updatedAt = nowIso;
-      await this.adapter.put(store, rec);
+      if (write) write(rec); else await this.adapter.put(store, rec);
       this._upsertCache(store, rec);
       this.emit({ store, action: isNew ? 'create' : 'update', id: rec.id });
       return rec;
@@ -2563,6 +2594,254 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
   F.Store = Store;
   F.ValidationError = ValidationError;
+})(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
+
+</script>
+  <script>
+/* js/storage/inbox.js */
+/* =========================================================================
+ * storage/inbox.js — Bandeja de mensajes del banco (solo con cuenta en la nube).
+ *
+ * MacroDroid deja cada mensaje en Firestore sin abrir la app. Aquí se escuchan,
+ * se clasifican (io/bank-text.js) y se registran o quedan "Por revisar".
+ *
+ *   inboxKeys/{clave}             { uid, active }                quien tenga la clave solo puede AGREGAR
+ *   inboxKeys/{clave}/items/{id}  { text, source, receivedAt }   solo el dueño lee y borra
+ *   users/{uid}/private/inbox     { keys: { clave: { active, createdAt } }, auto, ignored }
+ *
+ * El último documento le dice a la app cuáles son sus claves. No es una colección
+ * de datos, así que no entra en los respaldos ni en Google Drive.
+ *
+ * El movimiento y el borrado del mensaje van SIEMPRE en el mismo lote, y las reglas
+ * rechazan borrar un mensaje que ya no existe: si dos dispositivos procesan el
+ * mismo mensaje, el lote del segundo falla completo. Sin DOM: se prueba en Node.
+ * ========================================================================= */
+(function (F) {
+  'use strict';
+  const MAX_TEXT = 600;                       // igual que en firestore.rules
+  const ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const TEST_TEXT = 'Prueba: compraste $1.234 en TIENDA FICTICIA con tu cuenta *0000. "Comillas", barra \\ y\nsalto de línea.';
+
+  function randomId(n) {
+    const a = new Uint8Array(n);
+    crypto.getRandomValues(a);
+    return Array.from(a, b => ID_CHARS[b & 63]).join('');   // 64 símbolos: sin sesgo
+  }
+  /** Id del movimiento a partir del mensaje: el mismo en todos los dispositivos. */
+  const txIdFor = itemId => 'msg_' + itemId;
+  const millis = v => (v && typeof v.toMillis === 'function' ? v.toMillis() : Number(v) || Date.now());
+
+  /** Datos de la petición POST para MacroDroid. textJson: valor JSON para "text" (ya escapado). */
+  function request(config, key, id, textJson, source) {
+    const db = 'projects/' + config.projectId + '/databases/(default)/documents';
+    const host = config.emulatorHost ? 'http://' + config.emulatorHost + ':8080' : 'https://firestore.googleapis.com';
+    return {
+      url: host + '/v1/' + db + ':commit',
+      header: 'Content-Type: application/json',
+      body: '{"writes":[{"update":{"name":"' + db + '/inboxKeys/' + key + '/items/' + id + '","fields":{"text":' + textJson + ',"source":{"stringValue":' + JSON.stringify(source) + '}}},' +
+        '"updateTransforms":[{"fieldPath":"receivedAt","setToServerValue":"REQUEST_TIME"}],"currentDocument":{"exists":false}}]}'
+    };
+  }
+
+  /** opts: { fs, db, uid, store, adapter, onChange(), onSaved(tx), onError(err), isOnline() } */
+  function Inbox(opts) {
+    this.fs = opts.fs; this.db = opts.db; this.uid = opts.uid; this.store = opts.store; this.adapter = opts.adapter;
+    this.onChange = opts.onChange || function () {};
+    this.onSaved = opts.onSaved || function () {};
+    this.onError = opts.onError || function (e) { console.error(e); };
+    this.isOnline = opts.isOnline || (() => typeof navigator === 'undefined' || navigator.onLine !== false);
+    this.conf = { keys: {}, auto: false, ignored: 0 };
+    this.loaded = false;            // ya se conoce la configuración
+    this.error = null;              // las reglas rechazaron la lectura (¿falta publicarlas?)
+    this.boxes = new Map();         // clave → { off, live, items: Map }
+    this.busy = new Set();          // mensajes con un lote en camino
+    this.hold = new Set();          // mensajes abiertos en el formulario: no registrarlos solos
+    this.offConf = null; this.timer = null; this.stopped = false;
+  }
+  const P = Inbox.prototype;
+
+  P._confRef = function () { return this.fs.doc(this.db, 'users', this.uid, 'private', 'inbox'); };
+  P._keyRef = function (key) { return this.fs.doc(this.db, 'inboxKeys', key); };
+  P._itemRef = function (it) { return this.fs.doc(this.db, 'inboxKeys', it.key, 'items', it.id); };
+  P._setConf = function (batch, patch) { batch.set(this._confRef(), patch, { mergeFields: Object.keys(patch).map(k => new this.fs.FieldPath(k)) }); };
+
+  P.start = function () {
+    const denied = e => { this.error = e; this.loaded = true; this.onChange(); };
+    this.offConf = this.fs.onSnapshot(this._confRef(), { includeMetadataChanges: true }, snap => {
+      if (this.stopped) return;
+      const d = snap.data() || {};
+      this.conf = { keys: d.keys || {}, auto: d.auto === true, ignored: Number(d.ignored) || 0 };
+      this.loaded = true;
+      // Con cambios sin confirmar, la clave quizá no existe aún en el servidor: esperar.
+      if (!snap.metadata.hasPendingWrites) this._syncBoxes();
+      this.onChange(); this.pump();
+    }, denied);
+    return this;
+  };
+  P.stop = function () {
+    this.stopped = true; clearTimeout(this.timer);
+    if (this.offConf) this.offConf();
+    for (const b of this.boxes.values()) b.off();
+    this.boxes.clear();
+  };
+
+  P._syncBoxes = function () {
+    for (const [key, box] of this.boxes) if (!this.conf.keys[key]) { box.off(); this.boxes.delete(key); }
+    for (const key of Object.keys(this.conf.keys)) if (!this.boxes.has(key)) this._listen(key);
+  };
+  P._listen = function (key) {
+    const box = { live: false, items: new Map(), off: function () {} };
+    this.boxes.set(key, box);
+    box.off = this.fs.onSnapshot(this.fs.collection(this.db, 'inboxKeys', key, 'items'), { includeMetadataChanges: true }, snap => {
+      if (this.stopped || this.boxes.get(key) !== box) return;
+      box.live = !snap.metadata.fromCache;
+      box.pending = !!snap.metadata.hasPendingWrites;
+      box.items = new Map();
+      snap.forEach(d => { const v = d.data() || {}; box.items.set(d.id, { id: d.id, key, text: String(v.text || ''), source: String(v.source || ''), receivedAt: millis(v.receivedAt) }); });
+      this.error = null;
+      this.onChange(); this.pump();
+    }, e => {
+      if (this.boxes.get(key) !== box) return;
+      this.boxes.delete(key);
+      // Una clave vieja la pudo limpiar otro dispositivo: no es un error.
+      if (this.conf.keys[key] && this.conf.keys[key].active) { this.error = e; this.onChange(); }
+    });
+  };
+
+  P.activeKey = function () {
+    const on = Object.entries(this.conf.keys).filter(([, v]) => v.active).sort((a, b) => (a[1].createdAt < b[1].createdAt ? 1 : -1));
+    return on.length ? on[0][0] : '';
+  };
+  /** Mensajes en espera, del más antiguo al más reciente. */
+  P.items = function () {
+    const out = [];
+    for (const b of this.boxes.values()) for (const it of b.items.values()) if (!this.busy.has(it.id)) out.push(it);
+    return out.sort((a, b) => a.receivedAt - b.receivedAt || (a.id < b.id ? -1 : 1));
+  };
+  P.find = function (id) { return this.items().find(i => i.id === id) || null; };
+  /** Lo que la persona debe revisar, con el motivo. Lo que se va a ignorar no se muestra. */
+  P.reviews = function () {
+    return this.items().map(it => Object.assign({ item: it }, F.bankText.classify(this.store, it))).filter(r => r.action !== 'ignore')
+      .map(r => (r.action === 'save' ? Object.assign(r, { reason: this.conf.auto ? 'Se registrará en un momento.' : 'Listo para guardar.' }) : r));
+  };
+
+  /** Solo se registra sola con todo confirmado por el servidor: así se ven los repetidos de otros dispositivos. */
+  P._ready = function () {
+    return !this.stopped && this.loaded && !this.adapter.meta.data.fromCache && !this.adapter.meta.tx.fromCache;
+  };
+  P.pump = function () {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this._process(), 60);
+  };
+  P._process = function () {
+    if (!this._ready()) return;
+    if (this.adapter.remotePending) return this.pump();       // la app aún no recarga lo que llegó de otro dispositivo
+    let changed = false;
+    for (const it of this.items()) {
+      if (!this.boxes.get(it.key).live || this.hold.has(it.id)) continue;
+      let r;
+      try { r = F.bankText.classify(this.store, it); } catch (e) { console.warn(e); continue; }
+      if (r.action === 'ignore') { this._drop(it, true); changed = true; }
+      else if (r.action === 'save' && this.conf.auto) {
+        changed = true;
+        this.save(it, r.tx).then(tx => this.onSaved(tx), e => this.onError(e));
+        return this.pump();                                  // uno a uno: el siguiente ya ve este movimiento
+      }
+    }
+    this._clean();
+    if (changed) this.onChange();
+  };
+  /** Las claves desactivadas se borran cuando ya no les quedan mensajes. */
+  P._clean = function () {
+    for (const [key, box] of this.boxes) {
+      const k = this.conf.keys[key];
+      if (!k || k.active || !box.live || box.pending || box.items.size) continue;
+      box.off(); this.boxes.delete(key);
+      const b = this.fs.writeBatch(this.db);
+      b.delete(this._keyRef(key));
+      b.set(this._confRef(), { keys: { [key]: this.fs.deleteField() } }, { mergeFields: [new this.fs.FieldPath('keys', key)] });
+      b.commit().catch(e => console.warn(e));
+    }
+  };
+
+  /** Sigue un lote enviado. Si falla porque otro dispositivo ya lo procesó, no es un error. */
+  P._track = function (it, done) {
+    this.busy.add(it.id);
+    done.then(() => { this.busy.delete(it.id); }, e => {
+      this.busy.delete(it.id);
+      this.adapter.refresh();
+      setTimeout(() => {
+        const box = this.boxes.get(it.key);
+        if (box && box.items.has(it.id)) this.onError(e);
+        this.onChange();
+      }, 1500);
+    });
+  };
+  /** Guarda el movimiento y borra su mensaje en un solo lote. */
+  P.save = function (it, tx) {
+    const rec = Object.assign({}, tx, { id: txIdFor(it.id), origin: 'message' });
+    return this.store.save('transactions', rec, r => { this._track(it, this.adapter.putWith('transactions', r, b => b.delete(this._itemRef(it)))); });
+  };
+  P._drop = function (it, ignored) {
+    const b = this.fs.writeBatch(this.db);
+    b.delete(this._itemRef(it));
+    if (ignored) { this.conf.ignored++; this._setConf(b, { ignored: this.conf.ignored }); }
+    this._track(it, b.commit());
+  };
+  P.discard = function (it) { this._drop(it, false); this.onChange(); };
+
+  // ---------------- Ajustes ----------------
+  P._online = function () { if (!this.isOnline()) throw new Error('Necesitas internet para cambiar la clave.'); };
+  P._offAll = function (b, keys) {
+    for (const k of Object.keys(this.conf.keys)) if (this.conf.keys[k].active) {
+      b.set(this._keyRef(k), { active: false }, { mergeFields: [new this.fs.FieldPath('active')] });
+      keys[k] = Object.assign({}, this.conf.keys[k], { active: false });
+    }
+  };
+  P._setKeys = function (b, keys) { b.set(this._confRef(), { keys }, { mergeFields: Object.keys(keys).map(k => new this.fs.FieldPath('keys', k)) }); };
+  /** Crea una clave nueva. Las anteriores dejan de recibir, pero sus mensajes pendientes se conservan. */
+  P.generate = async function () {
+    this._online();
+    const key = randomId(43), keys = {}, b = this.fs.writeBatch(this.db);     // 43 × 6 bits = 258 bits
+    this._offAll(b, keys);
+    b.set(this._keyRef(key), { uid: this.uid, active: true });
+    keys[key] = { active: true, createdAt: new Date().toISOString() };
+    this._setKeys(b, keys);
+    await b.commit();
+    return key;
+  };
+  P.deactivate = async function () {
+    this._online();
+    const keys = {}, b = this.fs.writeBatch(this.db);
+    this._offAll(b, keys);
+    if (!Object.keys(keys).length) return;
+    this._setKeys(b, keys);
+    await b.commit();
+  };
+  P.setAuto = function (on) {
+    this.conf.auto = !!on;
+    const b = this.fs.writeBatch(this.db);
+    this._setConf(b, { auto: !!on });
+    b.commit().catch(e => this.onError(e));
+    this.onChange(); this.pump();
+  };
+  /** Envía un mensaje ficticio por la misma vía que MacroDroid: sin sesión. */
+  P.sendTest = async function (config, fetcher) {
+    const key = this.activeKey();
+    if (!key) throw new Error('Primero genera la clave.');
+    const r = request(config, key, 'prueba_' + randomId(12), JSON.stringify({ stringValue: TEST_TEXT }), 'Prueba');
+    let res;
+    try { res = await (fetcher || fetch)(r.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: r.body, credentials: 'omit' }); }
+    catch (_) { throw new Error('No hubo conexión con Firebase.'); }
+    if (res.ok) return;
+    if (res.status === 403) throw new Error('Firebase rechazó el mensaje: revisa que publicaste las reglas nuevas.');
+    throw new Error('Firebase respondió con el error ' + res.status + '.');
+  };
+
+  F.inboxTools = { randomId, txIdFor, request, MAX_TEXT, TEST_TEXT };
+  F.storage = F.storage || {};
+  F.storage.Inbox = Inbox;
+  F.inbox = null;      // la crea app.js al entrar con cuenta
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -5278,8 +5557,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 /* =========================================================================
  * io/bank-text.js — Convierte el texto de un SMS o notificación de banco o
  * billetera (Bancolombia, Nequi, Davivienda, Daviplata, Nu, tarjetas…) en un
- * movimiento sugerido. No envía nada a ningún lado: solo lee el texto que la
- * persona comparte, pega o recibe por un enlace de automatización.
+ * movimiento sugerido y decide qué hacer con él (ignorar, guardar o revisar).
+ * Este archivo no envía nada: el texto llega porque la persona lo comparte o lo
+ * pega, o desde su bandeja en Firestore (storage/inbox.js).
  * Sin DOM: se puede probar en Node.
  * ========================================================================= */
 (function (F) {
@@ -5304,11 +5584,12 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return Number.isFinite(n) && n > 0 ? U.round2(n) : NaN;
   }
 
+  const MONEY_RE = /(?:\$|\bcop\b)\s*:?\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i;
   const AMOUNT_RE = /(?:\$|cop|col\$|valor(?:\s+de)?|por)\s*:?\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i;
   const AMOUNT_LOOSE = /(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?)/;
 
   function findAmount(text) {
-    const m = text.match(AMOUNT_RE) || text.match(AMOUNT_LOOSE);
+    const m = text.match(MONEY_RE) || text.match(AMOUNT_RE) || text.match(AMOUNT_LOOSE);
     return m ? parseSmsAmount(m[1]) : NaN;
   }
 
@@ -5321,10 +5602,10 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return iso;
   }
 
-  const STOP = '(?=\\s+(?:el|a las|con|desde|por|en tu|en su|a tu|a su|hora|fecha|ref|referencia|aprobad[oa]|exitos[oa]|t\\.?\\s?cred|t\\.?\\s?deb|tarjeta|cta|cuenta|\\d{1,2}:\\d{2}|\\d{1,2}[\\/\\-]\\d{1,2})\\b|[.,;:]\\s|[.;]$|\\s*$|\\s+\\*)';
+  const STOP = '(?=\\s+(?:el|a las|con|desde|por|en tu|en su|a tu|a su|hora|fecha|ref|referencia|fue|ha sido|no fue|rechazad[oa]|declinad[oa]|aprobad[oa]|exitos[oa]|t\\.?\\s?cred|t\\.?\\s?deb|tarjeta|cta|cuenta|\\d{1,2}:\\d{2}|\\d{1,2}[\\/\\-]\\d{1,2})\\b|[.,;:]\\s|[.;]$|\\s*$|\\s+\\*)';
   function cleanName(s) {
-    s = String(s || '').replace(/\s+/g, ' ').replace(/[*#]+\d*$/, '').trim().replace(/[.,;:]+$/, '');
-    if (!s || /^\d+$/.test(s)) return '';
+    s = String(s || '').replace(/["“”]/g, '').replace(/\s+/g, ' ').replace(/[*#]+\d*$/, '').trim().replace(/[.,;:]+$/, '');
+    if (!s || /^\d+$/.test(s) || /^(tu|su|tus|sus|la|el|un|una)$/i.test(s)) return '';
     if (s === s.toUpperCase() && s.length > 3) s = s.toLowerCase().replace(/\b\p{L}/gu, c => c.toUpperCase());
     return s.slice(0, 60);
   }
@@ -5335,6 +5616,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     }
     return '';
   }
+
+  /** "Pagaste $X a tu tarjeta de crédito Nu": lo que se paga es la tarjeta, no un comercio. */
+  const CARD_PAY = /\b(?:pag\w*|abon\w*)\b.*?\b(?:a|de)\s+(?:tu|su|la)\s+((?:tarjeta|cr[eé]dito|pr[eé]stamo)\b.*?)(?=\s+(?:por|el|con|desde|termina\w*|\$|\*)|[.,;:]\s|[.;]?\s*$|\s*\*)/i;
 
   /**
    * Analiza un texto. Devuelve null si no encuentra un monto.
@@ -5355,6 +5639,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     let description = '';
     if (type === 'income') description = after(text, ['de', 'desde']);
     else if (kind === 'withdrawal') description = 'Retiro de efectivo';
+    else if (kind === 'card' && CARD_PAY.test(text)) description = 'Pago ' + cleanName(text.match(CARD_PAY)[1]).toLowerCase().replace(/ (\p{L}+)$/u, (_, w) => ' ' + U.cap(w));
     else {
       description = after(text, ['en', 'a', 'para']);
       const sent = /\b(enviaste|transferiste)\b/.test(n);
@@ -5394,25 +5679,182 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return found ? found.categoryId : '';
   }
 
-  /** Preset para el formulario de movimiento. */
-  function toPreset(St, raw) {
+  const BRANDS = /^(visa|mastercard|master|amex)$/;
+  /** Preset para el formulario de movimiento. `source` (quién envía) ayuda a sugerir la cuenta. */
+  function toPreset(St, raw, source) {
     const p = parse(raw);
     if (!p) return null;
     const accounts = St.all('accounts');
-    const preset = { type: p.type, amount: p.amount, description: p.description, notes: p.raw.slice(0, 500) };
+    const preset = { type: p.type, amount: p.amount, description: maskNumbers(p.description), notes: maskNumbers(p.raw).slice(0, 500) };
     if (p.date) preset.date = p.date;
-    const acc = matchAccount(accounts, p);
+    const acc = matchAccount(accounts, source ? Object.assign({}, p, { words: U.normalizeText(source) + ' ' + p.words }) : p);
     if (p.kind === 'withdrawal') {
       if (acc) preset.accountId = acc.id;
       const cash = accounts.find(a => !a.archived && a.type === 'cash');
       if (cash) preset.toAccountId = cash.id;
+    } else if (p.kind === 'card' && CARD_PAY.test(p.raw)) {
+      // Pagar una tarjeta o un crédito no es un gasto: transferencia a la tarjeta o pago de la deuda.
+      const mentions = x => wordsOf(x.name).some(w => w.length >= 2 && !/^\d+$/.test(w) && (!GENERIC.has(w) || BRANDS.test(w)) && wordsOf(p.raw).includes(w)) || (p.last4 && String(x.name + ' ' + (x.notes || '')).includes(p.last4));
+      const cards = accounts.filter(a => !a.archived && a.type === 'credit_card' && mentions(a)), debts = St.all('debts').filter(d => !d.archived && d.direction === 'payable' && mentions(d));
+      if (cards.length === 1 && !debts.length) { preset.type = 'transfer'; preset.toAccountId = cards[0].id; }
+      else if (debts.length === 1 && !cards.length) { preset.type = 'debt_payment'; preset.debtId = debts[0].id; }
     } else if (acc) preset.accountId = acc.id;
     const cat = guessCategory(St.all('transactions'), p);
     if (cat) preset.categoryId = cat;
     return { preset, parsed: p };
   }
 
-  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset };
+  // ================= Privacidad =================
+  /** Oculta cuentas, tarjetas y teléfonos: deja los últimos 4 dígitos. No toca valores ni fechas. */
+  function maskNumbers(s) {
+    return String(s || '').replace(/(?:\$|\bcop\b)\s*:?\s*\d[\d.,]*|\b(?:por|valor(?:\s+de)?)\s*:?\s*\d[\d.,]*|\d{4}-\d{2}-\d{2}|\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d(?:[ -]?\d){4,}/gi,
+      m => (/^\d(?:[ -]?\d){4,}$/.test(m) && !/^\d{4}-\d{2}-\d{2}$/.test(m) ? '*' + m.replace(/\D/g, '').slice(-4) : m));
+  }
+
+  // ================= Clasificación =================
+  // Movimiento ya hecho. "compra por $X" sola no basta: también aparece en los mensajes con códigos.
+  const DONE = /\b(compraste|pagaste|enviaste|transferiste|recibiste|retiraste|sacaste|abonaste|consignaste|realizaste|hiciste|te (enviaron|envio|consignaron|transfirieron|abonaron|llego)|(compra|pago|transferencia|transaccion|retiro|consignacion|abono|avance)( \w+)? (fue |ha sido )?(aprobad|exitos|realizad|efectuad|recibid)\w*|le informa (una? )?(compra|pago|retiro|transferencia|abono|consignacion|recepcion|avance)|se realizo)\b/;
+  const REJECTED = /\b(rechaz(ad[oa]s?|o|amos)|declin(ad[oa]s?|o)|deneg(ad[oa]s?|o)|negad[oa]|fallid[oa]|no (fue |ha sido |pudo ser )?(aprobad|autorizad|exitos|procesad|realizad)\w*|no se pudo)\b/;
+  const CODE = /\botp\b|\b(codigo|clave|token|pin)\b[^.$]{0,40}?\b\d{4,8}\b|\b\d{4,8}\b[^.$]{0,30}\b(codigo|clave|token)\b/;
+  const PREAPPROVED = /\bpre-? ?aprobad\w*/;
+  const PROMO = /\b(aprovecha|promocion\w*|oferta\w*|descuento\w*|sorteo|participa|solicita(lo|la)?|gana(te)?|beneficio exclusivo|te prestamos|aumenta tu cupo)\b/;
+  const BILL = /\b(vence|vencimiento|fecha limite|pago minimo|recuerda|recordatorio|tu factura|su factura|factura (lista|disponible|generada)|paga antes|pague antes|proximo pago|extracto)\b/;
+  const FOREIGN = /\b(usd|eur|dolar(es)?|euros?)\b|us\$|u\$s|€/;
+  const DEBT_WORDS = /\b(tarjeta de credito|t\.? ?cred\w*|\btc\b|credito|prestamo|cuotas?|deuda|obligacion|cartera|avance)\b/;
+  const REVERSAL = /\b(reversad\w*|reverso|anulad\w*|devolucion|reembolso|reintegro)\b/;
+  const UNCERTAIN = /\?|\b(pendiente|en proceso|programad\w*|intento|intentaron|autoriza|confirma)\b/;
+  const OWN_TRANSFER = /\b(entre tus cuentas|a tu (cuenta|bolsillo)|bolsillo|tu ahorro)\b/;
+  const GENERIC = new Set(('cuenta cuentas ahorro ahorros corriente banco bancos tarjeta debito credito visa mastercard master amex efectivo nomina personal principal digital billetera ' +
+    'de del la el los las mi mis en y a para con cop usd eur bolsillo reserva gastos casa familia pareja viaje viajes').split(' '));
+
+  /** Fecha (AAAA-MM-DD) en hora de Colombia, que no tiene horario de verano (UTC−5). */
+  function colombiaDate(ms) { return new Date(ms - 5 * 3600000).toISOString().slice(0, 10); }
+
+  const wordsOf = s => U.normalizeText(s).split(/[^a-z0-9ñ]+/).filter(Boolean);
+  const accountDigits = a => String(a.name + ' ' + (a.institution || '') + ' ' + (a.notes || '')).match(/(?<!\d)\d{4}(?!\d)/g) || [];
+  const accountWords = a => wordsOf(a.name + ' ' + (a.institution || '')).filter(w => w.length >= 2 && !/^\d+$/.test(w) && !GENERIC.has(w));
+
+  /**
+   * Cuenta única y segura para registrar sola. Más estricta que matchAccount, que solo sugiere.
+   * Devuelve { account } o { reason }.
+   */
+  function identifyAccount(accounts, text, source) {
+    const active = accounts.filter(a => !a.archived);
+    const said = new Set(wordsOf(source + ' ' + text));
+    const named = active.filter(a => accountWords(a).some(w => said.has(w)));
+    const digits = [...new Set([...text.matchAll(/(?:\*+\s?|x{2,}|terminad[ao] en\s+|final\s+)(\d{4})(?!\d)/gi)].map(m => m[1]))];
+    if (digits.length > 1) return { reason: 'Menciona varias cuentas.' };
+    let account = null;
+    if (digits.length) {
+      const hits = active.filter(a => accountDigits(a).includes(digits[0]));
+      if (!hits.length) return { reason: 'No conozco la cuenta *' + digits[0] + '. Agrega esos 4 dígitos al nombre o las notas de tu cuenta.' };
+      if (hits.length > 1) return { reason: 'Hay más de una cuenta con *' + digits[0] + '.' };
+      account = hits[0];
+      const own = new Set(accountWords(account));
+      if (named.some(a => a !== account && accountWords(a).some(w => said.has(w) && !own.has(w)))) return { reason: 'Menciona otra de tus cuentas.' };
+    } else {
+      if (!named.length) return { reason: 'No sé de qué cuenta es.' };
+      if (named.length > 1) return { reason: 'Puede ser de varias cuentas.' };
+      account = named[0];
+    }
+    return { account };
+  }
+
+  /** Categoría que SIEMPRE has usado con ese comercio; '' si no hay historial o no es constante. */
+  function knownCategory(St, p) {
+    const clean = s => wordsOf(s).join(' ').replace(/^envio a /, '');
+    const key = clean(p.description);
+    if (key.length < 3) return '';
+    const starts = (a, b) => a === b || a.startsWith(b + ' ');
+    const cats = new Set();
+    for (const t of St.all('transactions')) {
+      if (t.type !== p.type || !t.categoryId || !t.description) continue;
+      const d = clean(t.description);
+      if (d.length >= 3 && (starts(d, key) || starts(key, d))) cats.add(t.categoryId);
+    }
+    if (cats.size !== 1) return '';
+    const c = St.get('categories', [...cats][0]);
+    return c && !c.archived ? c.id : '';
+  }
+
+  /** Fecha del movimiento: la del texto o, si no trae, la de recepción. `doubt` si no son cercanas. */
+  function resolveDate(text, received) {
+    const full = /\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b|\b\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}\b/.test(text);
+    let date = full ? findDate(text) : null;
+    if (full && !date) return { date: received, doubt: true };
+    if (!full) {
+      const m = text.replace(/\b24\/7\b/g, '').match(/(?<![\d\/])(\d{1,2})\/(\d{1,2})(?![\d\/])/);
+      if (!m) return { date: received, doubt: false };
+      date = received.slice(0, 5) + U.pad(m[2]) + '-' + U.pad(m[1]);
+      if (U.isValidDate(date) && date > received) date = (Number(received.slice(0, 4)) - 1) + date.slice(4);
+      if (!U.isValidDate(date)) return { date: received, doubt: true };
+    }
+    return { date, doubt: Math.abs(U.daysBetween(date, received)) > 7 };
+  }
+
+  /**
+   * Decide qué hacer con un mensaje. msg: { text, source, receivedAt (ms) }
+   * → { action: 'ignore' | 'save' | 'review', reason, preset, tx (listo para guardar, o null) }
+   * Ante cualquier duda, 'review': es mejor preguntar que registrar mal.
+   */
+  function classify(St, msg) {
+    const text = String((msg && msg.text) || '').replace(/\s+/g, ' ').trim(), source = String((msg && msg.source) || '');
+    const n = U.normalizeText(text), done = DONE.test(n);
+    const received = colombiaDate(msg && msg.receivedAt ? msg.receivedAt : Date.now());
+    const ignore = reason => ({ action: 'ignore', reason, preset: null });
+    // "Si no fue autorizada por ti, llama" acompaña compras reales: eso se revisa, no se ignora.
+    const mixed = done && REJECTED.test(n) && /\bsi (no|la|el|esta|este|tu|usted)\b/.test(n);
+    if (REJECTED.test(n) && !mixed) return ignore('Operación rechazada.');
+    if (!done) {
+      if (PREAPPROVED.test(n)) return ignore('Oferta preaprobada.');
+      if (CODE.test(n)) return ignore('Código o clave.');
+      if (PROMO.test(n)) return ignore('Publicidad.');
+      if (BILL.test(n)) return ignore('Factura o recordatorio de pago.');
+    }
+    const r = toPreset(St, text, source);
+    const when = resolveDate(text, received);
+    const preset = r ? r.preset : { type: 'expense' };
+    delete preset.notes;                 // el texto completo no se guarda con el movimiento
+    preset.date = when.date;
+    const id = identifyAccount(St.all('accounts'), text, source);
+    /** Movimiento listo, o null si a la sugerencia le falta algo o la cuenta no es segura. */
+    const ready = () => {
+      if (!id.account || preset.accountId !== id.account.id || id.account.currency !== U.getBaseCurrency()) return null;
+      const cat = St.get('categories', preset.categoryId), plain = preset.type === 'income' || preset.type === 'expense';
+      const t = { type: preset.type, amount: preset.amount, date: preset.date, accountId: preset.accountId, toAccountId: preset.toAccountId || null, categoryId: plain ? preset.categoryId || null : null,
+        subcategory: '', description: preset.description || '', paymentMethod: '', tags: [], notes: '', person: 'personal', nature: preset.type === 'expense' ? (cat && cat.nature) || 'variable' : undefined, recurring: false, recurringId: null };
+      return St.validate('transactions', t).ok ? t : null;
+    };
+    // sure = el valor y el tipo son claros: se puede ofrecer "Guardar" sin abrir el formulario.
+    const review = (reason, sure) => ({ action: 'review', reason, preset, tx: sure ? ready() : null });
+    if (!r) return review('No encontré un valor.');
+    const p = r.parsed;
+    if (mixed || CODE.test(n) || PREAPPROVED.test(n) || PROMO.test(n) || BILL.test(n)) return review('Mezcla un movimiento con otra información.');
+    if (FOREIGN.test(n)) return review('Está en otra moneda.');
+    const values = text.match(/(?:\$|\bcop\b)\s*:?\s*\d[\d.,]*|(?<![\d.,])\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?(?!\d)/gi) || [];
+    if (values.length > 1) return review('Menciona varios valores.');
+    if (!MONEY_RE.test(text)) return review('El valor no es claro.');
+    if (!done || UNCERTAIN.test(n)) return review('No confirma que el movimiento se hizo.');
+    if (REVERSAL.test(n)) return review('Parece una devolución.');
+    if (p.kind === 'withdrawal') return review('Es un retiro.', !when.doubt);
+    if (p.kind === 'card' || DEBT_WORDS.test(n)) return review('Es de una tarjeta de crédito o una deuda.', !when.doubt && !!id.account && id.account.type === 'credit_card' && p.type === 'expense' && !/\b(pag\w*|abon\w*|avance)\b/.test(n));
+    if (OWN_TRANSFER.test(n) && p.type !== 'income') return review('Parece una transferencia entre tus cuentas.');
+    if (p.type !== 'income' && p.type !== 'expense') return review('No es un ingreso ni un gasto.');
+    if (!id.account) return review(id.reason);
+    preset.accountId = id.account.id;
+    if (id.account.type === 'credit_card') return review('Es una compra a crédito.', !when.doubt && p.type === 'expense');
+    if (id.account.currency !== U.getBaseCurrency()) return review('La cuenta está en otra moneda.');
+    if (when.doubt) return review('La fecha del mensaje no es clara.');
+    if (St.all('transactions').some(t => t.date === preset.date && t.amount === preset.amount && (t.accountId === id.account.id || t.toAccountId === id.account.id))) return review('Ya hay un movimiento igual ese día. Puede ser repetido.', true);
+    const categoryId = knownCategory(St, p);
+    if (!categoryId) return review('No sé qué categoría usar.', true);
+    preset.categoryId = categoryId;
+    const tx = ready();
+    if (!tx) return review('Falta algún dato.');
+    return { action: 'save', reason: '', preset, tx };
+  }
+
+  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset, classify, maskNumbers, colombiaDate, identifyAccount };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -6643,7 +7085,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   }
 
   /**
-   * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales) }
+   * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales),
+   *   save(tx) (opcional: reemplaza el guardado), title, onSaved }
    */
   function open(opts) {
     opts = opts || {};
@@ -6662,8 +7105,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     if (!state.accountId) { const first = accountsByUsage(state.type).find(a => a.type !== 'credit_card' || state.type === 'expense'); if (first) state.accountId = first.id; }
 
     const m = ui.modal({
-      title: editing ? 'Editar movimiento' : 'Registrar movimiento', size: 'sheet tx-sheet', body: '<form class="txf" novalidate></form>',
-      footer: (editing ? '<button type="button" class="btn ghost danger-text" data-del>' + ui.icon('trash') + 'Eliminar</button>' : '<button type="button" class="btn ghost" data-again>Guardar y registrar otro</button>') +
+      title: opts.title || (editing ? 'Editar movimiento' : 'Registrar movimiento'), size: 'sheet tx-sheet', body: '<form class="txf" novalidate></form>',
+      footer: (editing ? '<button type="button" class="btn ghost danger-text" data-del>' + ui.icon('trash') + 'Eliminar</button>' : opts.save ? '<button type="button" class="btn ghost" data-close>Cancelar</button>' : '<button type="button" class="btn ghost" data-again>Guardar y registrar otro</button>') +
         '<button type="button" class="btn primary" data-save>' + (editing ? 'Guardar cambios' : 'Guardar') + '</button>',
       noAutofocus: true
     });
@@ -6880,7 +7323,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         interestAmount: t === 'debt_payment' ? U.num(state.interestAmount) : undefined,
         isDemo: editing ? !!opts.tx.isDemo : false
       };
-      if (editing) { tx.createdAt = opts.tx.createdAt; }
+      if (editing) { tx.createdAt = opts.tx.createdAt; if (opts.tx.origin) tx.origin = opts.tx.origin; }
       return tx;
     }
 
@@ -6917,7 +7360,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
           });
           tx.recurringId = rule.id;
         }
-        const saved = await St.save('transactions', tx);
+        const saved = await (opts.save ? opts.save(tx) : St.save('transactions', tx));
         if (opts.onSaved) await opts.onSaved(saved);
         if (!editing) {
           const lu = Object.assign({}, St.settings().lastUsed || {}); lu[tx.type] = tx.accountId;
@@ -7365,7 +7808,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const amount = sign === 0 ? '<span class="amt neutral">' + esc(U.money(tx.amount, { currency: cur })) + '</span>' : ui.amt(sign * tx.amount, { sign: true, colored: true, currency: cur });
     const tags = (tx.tags || []).length ? '<span class="tags">' + tx.tags.map(x => '#' + esc(x)).join(' ') + '</span>' : '';
     const future = tx.date > U.today() ? '<span class="badge">Programado</span>' : '';
-    const flags = (tx.recurringId ? ui.icon('repeat', 'tiny') : '') + (tx.isDemo ? '<span class="badge muted">demo</span>' : '');
+    const flags = (tx.recurringId ? ui.icon('repeat', 'tiny') : '') + (tx.origin === 'message' ? '<span class="badge muted">mensaje</span>' : '') + (tx.isDemo ? '<span class="badge muted">demo</span>' : '');
     const interest = tx.type === 'debt_payment' && tx.interestAmount > 0 ? '<span class="tags">incluye ' + esc(U.money(tx.interestAmount)) + ' de intereses</span>' : '';
     return '<button class="tx-row" data-edit-tx="' + esc(tx.id) + '">' +
       '<span class="tx-ico t-' + t.color + '"' + (color ? ' style="--c:' + esc(color) + '"' : '') + '>' + ui.icon(TYPE_ICON[tx.type]) + '</span>' +
@@ -7487,6 +7930,163 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   }
 
   F.vh = { section, statPanel, tipList, healthBlock, mountPace, card, kpi, pageHead, monthPicker, yearPicker, txRow, txList, txSign, txTitle, barRow, quickActions, frequentRow, bindFrequent, deltaLine, compareTable, TYPE_ICON };
+})(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
+
+</script>
+  <script>
+/* js/ui/views/inbox.js */
+/* =========================================================================
+ * ui/views/inbox.js — Bandeja de mensajes: tarjeta "Por revisar" en Inicio y
+ * configuración para MacroDroid en Ajustes. La lógica está en storage/inbox.js.
+ * ========================================================================= */
+(function (F) {
+  'use strict';
+  const U = F.utils, S = F.schema, St = F.Store, ui = F.ui, vh = F.vh, T = F.inboxTools;
+  const esc = U.escapeHTML;
+  const SHOWN = 5;
+  let expanded = false, bank = '';
+
+  // ============================ Por revisar (Inicio) ============================
+  function row(r) {
+    const p = r.preset, it = r.item;
+    const sign = p.type === 'income' ? 1 : p.type === 'expense' || p.type === 'debt_payment' ? -1 : 0;
+    const name = x => (x ? x.name : '');
+    const from = name(St.get('accounts', p.accountId)), to = name(St.get('accounts', p.toAccountId));
+    const meta = [U.relativeDayLabel(p.date), from && to ? from + ' → ' + to : from || (to && '→ ' + to), name(St.get('categories', p.categoryId))].filter(Boolean).join(' · ');
+    const btn = (act, label, cls) => '<button class="btn small ' + cls + '" data-msg-act="' + act + '" data-msg="' + esc(it.id) + '">' + label + '</button>';
+    return '<div class="pending"><div><strong>' + esc(p.description || S.TX_TYPES[p.type].label) + '</strong><span class="muted">' + esc(meta) + '</span></div>' +
+      '<span>' + (p.amount ? (sign ? ui.amt(sign * p.amount, { sign: true, colored: true }) : ui.amt(p.amount)) : '—') + '</span>' +
+      '<div class="msg-info"><span class="badge warn">' + esc(r.reason) + '</span><p class="msg-text">' + esc((it.source && !U.normalizeText(it.text).startsWith(U.normalizeText(it.source)) ? it.source + ': ' : '') + F.bankText.maskNumbers(it.text)) + '</p></div>' +
+      '<div class="pending-actions">' + (r.tx ? btn('save', 'Guardar', 'primary') + btn('edit', 'Editar', 'ghost') : btn('edit', 'Completar y guardar', 'primary')) + btn('discard', 'Descartar', 'ghost') + '</div></div>';
+  }
+  function blockHTML() {
+    const list = F.inbox ? F.inbox.reviews() : [];
+    if (!list.length) return '';
+    const shown = expanded ? list : list.slice(0, SHOWN);
+    return vh.card('Por revisar', '<div class="pending-list">' + shown.map(row).join('') +
+      (list.length > SHOWN ? '<button class="link-btn" data-msg-more>' + (expanded ? 'Ver menos' : 'Ver los otros ' + (list.length - SHOWN)) + '</button>' : '') + '</div>',
+      { cls: 'pending-card', icon: 'list', action: '<span class="badge warn" aria-label="' + list.length + ' por revisar">' + list.length + '</span>', sub: 'Mensajes de tus bancos que necesitan tu confirmación.' });
+  }
+  /** Espacio que refresh() actualiza sin volver a dibujar toda la pantalla. */
+  function block() { return F.inbox ? '<div data-inbox-block>' + blockHTML() + '</div>' : ''; }
+
+  function undo(txs) {
+    Promise.all(txs.map(t => St.remove('transactions', t.id)))
+      .then(() => ui.toast(txs.length > 1 ? 'Se quitaron los movimientos' : 'Movimiento eliminado'), e => ui.toast(e.message, { type: 'error' }));
+  }
+  const label = tx => S.TX_TYPES[tx.type].label + ' registrado · ' + U.money(tx.amount) + (tx.description ? ' · ' + tx.description : '');
+
+  /** Avisos de lo que se registró solo. Si llegan muchos juntos, uno solo para todos. */
+  let queue = [], queueTimer = null;
+  function notifySaved(tx) {
+    queue.push(tx);
+    clearTimeout(queueTimer);
+    queueTimer = setTimeout(() => {
+      const txs = queue; queue = [];
+      if (txs.length <= 2) for (const t of txs) ui.toast(label(t), { timeout: 9000, action: { label: 'Deshacer', fn: () => undo([t]) } });
+      else ui.toast('Se registraron ' + txs.length + ' movimientos desde tus mensajes', { timeout: 9000, action: { label: 'Deshacer', fn: () => undo(txs) } });
+    }, 700);
+  }
+
+  async function act(name, id) {
+    const box = F.inbox, r = box && box.reviews().find(x => x.item.id === id);
+    if (!r) { ui.toast('Ese mensaje ya se procesó.'); refresh(); return; }
+    if (name === 'save') {
+      if (!r.tx) return act('edit', id);
+      try { const tx = await box.save(r.item, r.tx); ui.toast(label(tx), { action: { label: 'Deshacer', fn: () => undo([tx]) } }); }
+      catch (e) { ui.toast('No se pudo guardar: ' + e.message, { type: 'error' }); }
+    } else if (name === 'edit') {
+      box.hold.add(id);                      // que no se registre solo mientras la persona lo edita
+      const m = F.txForm.open({
+        type: r.preset.type, preset: r.preset, title: 'Revisar mensaje',
+        save: tx => { if (!box.find(id)) throw new Error('ese mensaje ya se registró en otro dispositivo.'); return box.save(r.item, tx); }
+      });
+      const watch = setInterval(() => { if (!m.el.isConnected) { clearInterval(watch); box.hold.delete(id); box.pump(); } }, 500);
+    } else if (name === 'discard') {
+      if (await ui.confirmDialog({ title: 'Descartar mensaje', message: 'El mensaje se borrará de tu bandeja y no se registrará ningún movimiento. ¿Continuar?', confirmText: 'Descartar', danger: true })) {
+        const it = box.find(id);
+        if (it) { box.discard(it); ui.toast('Mensaje descartado'); }
+      }
+    }
+  }
+
+  // ============================ Ajustes ============================
+  function copyRow(title, id, value) {
+    return '<div class="copy-row"><div class="copy-head"><span class="lbl">' + title + '</span><button class="btn small" data-msg-copy="' + id + '">Copiar</button></div><code data-copy-src="' + id + '">' + esc(value) + '</code></div>';
+  }
+  function cardBody() {
+    const box = F.inbox, key = box.activeKey(), n = box.reviews().length;
+    let h = '<p>MacroDroid envía el mensaje de tu banco a tu cuenta de Firebase, sin abrir la app. Aquí se registra o queda en <b>Por revisar</b>.</p>';
+    if (box.error) h += '<div class="alert error">' + ui.icon('alert') + '<div><strong>Firebase no permite leer la bandeja.</strong><p>Publica las reglas nuevas de Firestore y vuelve a abrir la app.</p></div></div>';
+    h += '<p class="msg-state">' + (key ? '<span class="badge">Activa</span>' : '<span class="badge muted">Desactivada</span>') + ' ' + n + ' por revisar · ' + box.conf.ignored + ' ignorados (códigos, publicidad, rechazos y facturas)</p>';
+    h += '<div class="btn-row">' + (key ? '<button class="btn" data-msg-set="test">Enviar mensaje de prueba</button><button class="btn" data-msg-set="regen">Regenerar clave</button><button class="btn ghost" data-msg-set="off">Desactivar</button>'
+      : '<button class="btn primary" data-msg-set="gen">Generar clave</button>') + '</div>';
+    h += '<label class="switch"><input type="checkbox" data-msg-auto' + (box.conf.auto ? ' checked' : '') + '><span>Registrar automáticamente<small class="muted"> · solo si el valor, la cuenta y la categoría son seguros. Apagado, todo va a «Por revisar».</small></span></label>';
+    if (key) {
+      const q = T.request(F.cloud.config(), key, 'm_{system_time_ms}', '{lvjson=mensaje}', bank || 'Banco');
+      h += '<details class="more"><summary>Datos para MacroDroid</summary><div class="more-body">' +
+        '<p>Haz una macro por cada banco.</p><ol class="steps">' +
+        '<li>Crea una <b>variable local</b> de tipo <b>diccionario</b> llamada <code>mensaje</code>. Como primera acción de la macro, guarda en ella una entrada con la clave <code>stringValue</code> y el texto del mensaje como valor: <code>{sms_message}</code> para SMS o <code>{notification}</code> para notificaciones.</li>' +
+        '<li>Agrega la acción <b>HTTP Request</b> con el método <b>POST</b> y el tipo de contenido <code>application/json</code>. Copia estos datos:</li></ol>' +
+        '<label class="field"><span class="lbl">Nombre del banco, como aparece en tu cuenta de la app</span><input data-msg-bank maxlength="100" value="' + esc(bank) + '" placeholder="Banco" autocomplete="off"></label>' +
+        copyRow('URL', 'url', q.url) + copyRow('Encabezado', 'header', q.header) + copyRow('Cuerpo', 'body', q.body) +
+        '<p class="muted small">El diccionario convierte el mensaje en JSON válido, con sus comillas, barras y saltos de línea. No escribas el texto del mensaje directamente en el cuerpo: unas comillas bastarían para que se pierda.</p>' +
+        '<p class="muted small">El cuerpo contiene tu clave. Quien la tenga puede agregar mensajes a tu bandeja, pero no leer nada. No la compartas; si se filtra, toca «Regenerar clave» y copia el cuerpo otra vez.</p></div></details>';
+    }
+    return h + '<p class="muted small">Cada mensaje se guarda completo en tu cuenta de Firebase hasta que se registra, se ignora o lo descartas; después se borra. Limita la macro al remitente de tu banco y excluye los mensajes con claves o códigos, para que no salgan del teléfono. Los mensajes de más de ' + T.MAX_TEXT + ' caracteres no entran.</p>';
+  }
+  /** Solo existe con cuenta en la nube. */
+  function card() { return F.inbox ? vh.card('Mensajes automáticos', '<div data-inbox-card>' + cardBody() + '</div>', { icon: 'bolt' }) : ''; }
+
+  async function setting(name, btn) {
+    const box = F.inbox;
+    if (name === 'regen' && !(await ui.confirmDialog({ title: 'Regenerar clave', message: 'La clave actual dejará de recibir mensajes. Los pendientes se conservan. Tendrás que copiar el cuerpo nuevo en MacroDroid.', confirmText: 'Regenerar' }))) return;
+    if (name === 'off' && !(await ui.confirmDialog({ title: 'Desactivar mensajes', message: 'No entrarán más mensajes. Los pendientes se conservan en «Por revisar».', confirmText: 'Desactivar' }))) return;
+    btn.disabled = true;
+    try {
+      if (name === 'test') { await box.sendTest(F.cloud.config()); ui.toast('Mensaje de prueba enviado: míralo en Inicio, en «Por revisar».', { timeout: 6000 }); }
+      else if (name === 'off') { await box.deactivate(); ui.toast('Mensajes automáticos desactivados'); }
+      else { await box.generate(); ui.toast(name === 'regen' ? 'Clave nueva lista: copia el cuerpo en MacroDroid.' : 'Clave lista'); }
+    } catch (e) { ui.toast(e.code ? F.cloud.errorText(e) : e.message, { type: 'error', timeout: 7000 }); }
+    btn.disabled = false;
+    refresh();
+  }
+
+  // ============================ Actualización y eventos ============================
+  function refresh() {
+    const b = document.querySelector('[data-inbox-block]');
+    if (b) b.innerHTML = blockHTML();
+    const c = document.querySelector('[data-inbox-card]');
+    if (c && !(document.activeElement && document.activeElement.matches('[data-msg-bank]'))) {
+      const open = c.querySelector('details[open]');
+      c.innerHTML = cardBody();
+      const d = c.querySelector('details');
+      if (open && d) d.open = true;
+    }
+  }
+  function init() {
+    document.addEventListener('click', e => {
+      const t = e.target.closest('[data-msg-act],[data-msg-more],[data-msg-set],[data-msg-copy]');
+      if (!t || !F.inbox) return;
+      e.preventDefault();
+      if (t.dataset.msgAct) act(t.dataset.msgAct, t.dataset.msg);
+      else if (t.hasAttribute('data-msg-more')) { expanded = !expanded; refresh(); }
+      else if (t.dataset.msgSet) setting(t.dataset.msgSet, t);
+      else {
+        const src = document.querySelector('[data-copy-src="' + t.dataset.msgCopy + '"]');
+        Promise.resolve().then(() => navigator.clipboard.writeText(src.textContent)).then(() => ui.toast('Copiado'), () => ui.toast('No se pudo copiar: selecciona el texto y cópialo a mano.', { type: 'error' }));
+      }
+    });
+    document.addEventListener('change', e => { if (e.target.matches('[data-msg-auto]') && F.inbox) F.inbox.setAuto(e.target.checked); });
+    document.addEventListener('input', e => {
+      if (!e.target.matches('[data-msg-bank]') || !F.inbox) return;
+      bank = e.target.value.trim();
+      const src = document.querySelector('[data-copy-src="body"]');
+      if (src) src.textContent = T.request(F.cloud.config(), F.inbox.activeKey(), 'm_{system_time_ms}', '{lvjson=mensaje}', bank || 'Banco').body;
+    });
+  }
+
+  F.inboxUI = { block, card, refresh, notifySaved, init };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -7616,7 +8216,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       '<div class="dash-top">' + hero(mc) + '<div class="dash-quick">' + vh.quickActions() + vh.frequentRow() + '</div></div>' +
       backupNudge() +
       '<div class="dash-grid">' +
-      '<div class="col">' + pendingBlock() + monthPulse(mc) + vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
+      '<div class="col">' + F.inboxUI.block() + pendingBlock() + monthPulse(mc) + vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
       '<div class="col">' + healthTips() + upcomingBlock() + goalsBlock() + '</div>' +
       '</div>' + balanceSheet() + '</div>';
     vh.bindFrequent(el);
@@ -8990,7 +9590,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     const counts = S.STORES.filter(s => s !== 'settings').map(s => [s, St.all(s).length]);
     const names = { accounts: 'Cuentas', categories: 'Categorías', transactions: 'Movimientos', recurring: 'Recurrentes', budgets: 'Presupuestos', goals: 'Metas', investments: 'Inversiones', debts: 'Deudas', assets: 'Otros activos' };
     el.innerHTML = '<div class="page">' + vh.pageHead('Datos y ajustes', '') +
-      '<section class="card privacy">' + ui.icon('lock') + '<div><h2>Privacidad</h2>' + (St.adapter.kind === 'firestore' ? '<p>Tus datos se guardan en <b>tu cuenta</b> (tu proyecto de Firebase en Google) y solo tu usuario puede leerlos. Este dispositivo guarda una copia para usar la app sin conexión. No hay analítica ni publicidad.</p></div></section>' : '<p>Tus datos se almacenan <b>solo en este dispositivo</b>, dentro del navegador (IndexedDB). La aplicación no tiene servidor propio, no usa analítica ni publicidad y funciona sin conexión. Solo si <b>tú</b> conectas Google Drive, envía una copia a tu propia cuenta de Google.</p><p class="muted small">Si borras los datos del navegador, cambias de equipo o usas modo incógnito, los datos no estarán. Por eso es importante exportar respaldos.</p></div></section>') +
+      '<section class="card privacy">' + ui.icon('lock') + '<div><h2>Privacidad</h2>' + (St.adapter.kind === 'firestore' ? '<p>Tus datos se guardan en <b>tu cuenta</b> (tu proyecto de Firebase en Google) y solo tu usuario puede leerlos. Este dispositivo guarda una copia para usar la app sin conexión. Si activas <b>Mensajes automáticos</b>, los mensajes que envíes desde MacroDroid también pasan por tu cuenta. No hay analítica ni publicidad.</p></div></section>' : '<p>Tus datos se almacenan <b>solo en este dispositivo</b>, dentro del navegador (IndexedDB). La aplicación no tiene servidor propio, no usa analítica ni publicidad y funciona sin conexión. Solo si <b>tú</b> conectas Google Drive, envía una copia a tu propia cuenta de Google.</p><p class="muted small">Si borras los datos del navegador, cambias de equipo o usas modo incógnito, los datos no estarán. Por eso es importante exportar respaldos.</p></div></section>') +
       (F.account ? F.account.card() : '') +
       '<div class="grid-2">' +
       vh.card('Copias de seguridad', '<p>Exporta un archivo <code>financial-backup-AAAA-MM-DD.json</code> con todos tus datos y guárdalo en un lugar seguro (nube personal, USB).</p>' +
@@ -9009,10 +9609,11 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         '<label class="field"><span class="lbl">Apariencia</span><select data-set="theme">' + ui.options({ auto: 'Automática (según el sistema)', light: 'Clara', dark: 'Oscura' }, st.theme || 'auto') + '</select></label>') +
       vh.card('Datos de ejemplo', '<p>Carga 12 meses de información ficticia para explorar gráficos, análisis y filtros. Se marcan como «demo» y se pueden eliminar sin afectar tus datos reales.</p><div class="btn-row">' +
         (St.hasDemo() ? '<button class="btn danger" data-act="remove-demo">Eliminar datos de ejemplo</button>' : '<button class="btn" data-act="load-demo">Cargar datos de ejemplo</button>') + '</div>') + '</div>' +
+      F.inboxUI.card() +
       androidCard() +
       '<div class="grid-2">' + vh.card('Almacenamiento', '<div data-storage><p class="muted">Consultando…</p></div><table class="tbl compact"><tbody>' + counts.map(([k, n]) => '<tr><th>' + names[k] + '</th><td>' + U.plainNumber(n) + '</td></tr>').join('') + '</tbody></table>') +
       vh.card('Zona de cuidado', '<p>' + (St.adapter.kind === 'firestore' ? 'Elimina todos los datos de <b>tu cuenta</b> (en todos tus dispositivos).' : 'Elimina todos los datos de este navegador.') + ' Se descargará un respaldo antes de borrar.</p><button class="btn danger" data-wipe>Borrar todos los datos</button>', { cls: 'danger-zone' }) + '</div>' +
-      '<p class="muted small center">Finanzas personales · formato de datos v' + S.SCHEMA_VERSION + ' · todo funciona localmente</p></div>';
+      '<p class="muted small center">Finanzas personales · formato de datos v' + S.SCHEMA_VERSION + '' + (St.adapter.kind === 'firestore' ? '' : ' · todo funciona localmente') + '</p></div>';
     el.querySelectorAll('[data-set]').forEach(s => s.addEventListener('change', async () => {
       await St.saveSettings({ [s.dataset.set]: s.value });
       if (s.dataset.set === 'theme') F.app.applyTheme();
@@ -9053,10 +9654,10 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       '<li><strong>Atajos del ícono:</strong> instala la app y mantén presionado su ícono para elegir Gasto, Ingreso, Transferir o Desde SMS.</li>' +
       '<li><strong>Compartir un mensaje:</strong> en un SMS o notificación de tu banco o billetera, toca <b>Compartir</b> y elige <b>Finanzas</b>. La app lee el valor, el comercio y la fecha y te deja el movimiento listo para guardar.</li>' +
       '<li><strong>Pegar:</strong> copia el mensaje y toca <b>Desde SMS</b> en el inicio.</li>' +
-      '<li><strong>Automático (avanzado):</strong> con MacroDroid o Tasker, crea una regla «al recibir SMS de tu banco → abrir este enlace» y agrega al final el texto del mensaje codificado para URL:</li>' +
+      '<li><strong>Con un enlace:</strong> ' + (F.inbox ? 'para registrar sin abrir la app usa <b>Mensajes automáticos</b>, arriba. Como respaldo, ' : '') + 'MacroDroid o Tasker pueden abrir este enlace con el texto del mensaje al final, codificado para URL. Se abre el formulario para que lo revises:</li>' +
       '</ul><p><code data-auto-link>' + esc(link) + '</code></p>' +
       '<div class="btn-row"><button class="btn small" data-copy-link>' + ui.icon('file') + 'Copiar enlace</button></div>' +
-      '<p class="muted small">Android no permite que una app web cree widgets ni lea tus SMS por su cuenta: estos accesos son la forma segura de hacerlo. El texto solo se procesa en tu dispositivo.</p>', { icon: 'bolt' });
+      '<p class="muted small">Android no permite que una app web cree widgets ni lea tus SMS por su cuenta: estos accesos son la forma segura de hacerlo. Con estos accesos el mensaje se lee en tu dispositivo' + (F.inbox ? '; con <b>Mensajes automáticos</b> pasa primero por tu cuenta de Firebase' : '') + '.</p>', { icon: 'bolt' });
   }
 
   // ================================ MÁS ================================
@@ -9521,7 +10122,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     if (clip && openFromText(clip)) return;
     const m = ui.modal({
       title: 'Desde un mensaje del banco', size: 'small',
-      body: '<p class="form-intro">Copia el SMS o la notificación de tu banco o billetera (Bancolombia, Nequi, Davivienda…) y pégalo aquí. La app saca el valor, el comercio y la fecha. Nada sale de tu dispositivo.</p>' +
+      body: '<p class="form-intro">Copia el SMS o la notificación de tu banco o billetera (Bancolombia, Nequi, Davivienda…) y pégalo aquí. La app saca el valor, el comercio y la fecha. ' + (St.adapter.kind === 'firestore' ? 'El mensaje se lee en este dispositivo; al guardar, el movimiento se sube a tu cuenta.' : 'Nada sale de tu dispositivo.') + '</p>' +
         '<label class="field"><span class="lbl">Mensaje</span><textarea data-sms rows="5" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO…"></textarea></label><p class="field-error" data-sms-err hidden>No encontré un valor en ese texto. Revisa que incluya el monto.</p>',
       footer: '<button type="button" class="btn ghost" data-close>Cancelar</button><button type="button" class="btn primary" data-sms-go>Continuar</button>'
     });
@@ -9577,9 +10178,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         const user = await F.cloud.boot();
         if (!user) { F.account.showLogin(); return; }
         adapter = F.cloud.makeAdapter(S.STORES, {
-          onRemote: () => { St.init(St.adapter).catch(e => console.warn(e)); },
+          onRemote: () => St.init(St.adapter).catch(e => console.warn(e)),
           onError: (e) => { ui.toast(F.cloud.errorText(e), { type: 'error', timeout: 8000 }); },
-          onStatus: () => { if (F.account) F.account.updateStatus(); }
+          onStatus: () => { if (F.account) F.account.updateStatus(); if (F.inbox) F.inbox.pump(); }
         });
         await St.init(adapter);
         document.querySelector('.side-foot').innerHTML = ui.icon('lock', 'tiny') + 'Sincronizado con tu cuenta';
@@ -9606,6 +10207,16 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     } catch (e) { console.warn(e); }
     if (!St.isEmpty() && adapter.kind === 'indexeddb') adapter.requestPersistence();
     St.on(scheduleRender);
+    // Bandeja de mensajes del banco (MacroDroid → Firestore)
+    if (adapter.kind === 'firestore') {
+      F.inbox = new F.storage.Inbox({
+        fs: F.cloud.sdk, db: F.cloud.db, uid: F.cloud.user.uid, store: St, adapter,
+        onChange: () => F.inboxUI.refresh(), onSaved: F.inboxUI.notifySaved,
+        onError: (e) => { ui.toast(F.cloud.errorText(e), { type: 'error', timeout: 8000 }); }
+      });
+      F.inboxUI.init();
+      F.inbox.start();
+    }
     if (F.drive) {
       St.on((ev) => { if (!ev || ev.action !== 'init') F.drive.markDirty(); });
       F.drive.onChange(() => { updateBanners(); if (current.name === 'ajustes') scheduleRender(); });

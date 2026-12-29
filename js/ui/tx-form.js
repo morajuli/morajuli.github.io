@@ -38,7 +38,8 @@
   }
 
   /**
-   * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales) }
+   * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales),
+   *   save(tx) (opcional: reemplaza el guardado), title, onSaved }
    */
   function open(opts) {
     opts = opts || {};
@@ -57,8 +58,8 @@
     if (!state.accountId) { const first = accountsByUsage(state.type).find(a => a.type !== 'credit_card' || state.type === 'expense'); if (first) state.accountId = first.id; }
 
     const m = ui.modal({
-      title: editing ? 'Editar movimiento' : 'Registrar movimiento', size: 'sheet tx-sheet', body: '<form class="txf" novalidate></form>',
-      footer: (editing ? '<button type="button" class="btn ghost danger-text" data-del>' + ui.icon('trash') + 'Eliminar</button>' : '<button type="button" class="btn ghost" data-again>Guardar y registrar otro</button>') +
+      title: opts.title || (editing ? 'Editar movimiento' : 'Registrar movimiento'), size: 'sheet tx-sheet', body: '<form class="txf" novalidate></form>',
+      footer: (editing ? '<button type="button" class="btn ghost danger-text" data-del>' + ui.icon('trash') + 'Eliminar</button>' : opts.save ? '<button type="button" class="btn ghost" data-close>Cancelar</button>' : '<button type="button" class="btn ghost" data-again>Guardar y registrar otro</button>') +
         '<button type="button" class="btn primary" data-save>' + (editing ? 'Guardar cambios' : 'Guardar') + '</button>',
       noAutofocus: true
     });
@@ -275,7 +276,7 @@
         interestAmount: t === 'debt_payment' ? U.num(state.interestAmount) : undefined,
         isDemo: editing ? !!opts.tx.isDemo : false
       };
-      if (editing) { tx.createdAt = opts.tx.createdAt; }
+      if (editing) { tx.createdAt = opts.tx.createdAt; if (opts.tx.origin) tx.origin = opts.tx.origin; }
       return tx;
     }
 
@@ -312,7 +313,7 @@
           });
           tx.recurringId = rule.id;
         }
-        const saved = await St.save('transactions', tx);
+        const saved = await (opts.save ? opts.save(tx) : St.save('transactions', tx));
         if (opts.onSaved) await opts.onSaved(saved);
         if (!editing) {
           const lu = Object.assign({}, St.settings().lastUsed || {}); lu[tx.type] = tx.accountId;
