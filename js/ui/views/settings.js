@@ -82,7 +82,7 @@
       const data = Object.assign({}, v.data);
       const keepSettings = St.settings();
       const incomingSettings = (data.settings || []).find(s => s.id === 'main');
-      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true })];
+      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true }), ...(data.settings || []).filter(F.categorize.isRule)];
       try { await St.replaceAll(data); m.close(); ui.toast('Datos reemplazados correctamente.'); if (opts.onApplied) opts.onApplied('replace'); }
       catch (e) { ui.toast('No se pudo importar: ' + e.message + '. Tus datos no cambiaron.', { type: 'error', timeout: 8000 }); }
     });
@@ -250,7 +250,7 @@
         '<label class="field"><span class="lbl">Apariencia</span><select data-set="theme">' + ui.options({ auto: 'Automática (según el sistema)', light: 'Clara', dark: 'Oscura' }, st.theme || 'auto') + '</select></label>') +
       vh.card('Datos de ejemplo', '<p>Carga 12 meses de información ficticia para explorar gráficos, análisis y filtros. Se marcan como «demo» y se pueden eliminar sin afectar tus datos reales.</p><div class="btn-row">' +
         (St.hasDemo() ? '<button class="btn danger" data-act="remove-demo">Eliminar datos de ejemplo</button>' : '<button class="btn" data-act="load-demo">Cargar datos de ejemplo</button>') + '</div>') + '</div>' +
-      F.inboxUI.card() +
+      F.inboxUI.card() + F.rulesUI.card() +
       androidCard() +
       '<div class="grid-2">' + vh.card('Almacenamiento', '<div data-storage><p class="muted">Consultando…</p></div><table class="tbl compact"><tbody>' + counts.map(([k, n]) => '<tr><th>' + names[k] + '</th><td>' + U.plainNumber(n) + '</td></tr>').join('') + '</tbody></table>') +
       vh.card('Zona de cuidado', '<p>' + (St.adapter.kind === 'firestore' ? 'Elimina todos los datos de <b>tu cuenta</b> (en todos tus dispositivos).' : 'Elimina todos los datos de este navegador.') + ' Se descargará un respaldo antes de borrar.</p><button class="btn danger" data-wipe>Borrar todos los datos</button>', { cls: 'danger-zone' }) + '</div>' +
@@ -274,6 +274,7 @@
       catch (_) { ui.toast('No se pudo copiar: selecciona el enlace y cópialo a mano.', { type: 'error' }); }
     });
     bindDrive(el);
+    F.rulesUI.bind(el);
     if (F.account) F.account.bind(el);
     const info = await St.adapter.estimate();
     const host = el.querySelector('[data-storage]');

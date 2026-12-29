@@ -175,7 +175,11 @@
   function openFromText(text) {
     const r = F.bankText && F.bankText.toPreset(St, text);
     if (!r) return false;
-    F.txForm.open({ type: r.preset.type, preset: r.preset });
+    const p = r.parsed, person = F.bankText.isPersonSend(p);
+    F.txForm.open({
+      type: r.preset.type, preset: r.preset, remember: F.rulesUI.offer(r.preset.description, person),
+      onSaved: (tx, o) => { if (o.remember && tx.type === r.preset.type) F.rulesUI.remember({ name: r.preset.description, type: tx.type, person, categoryId: tx.categoryId }); }
+    });
     ui.toast('Leído del mensaje: revisa los datos y guarda.', { timeout: 3500 });
     return true;
   }

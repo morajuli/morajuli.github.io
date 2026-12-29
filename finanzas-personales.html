@@ -1079,6 +1079,17 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 .copy-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .copy-row code { display: block; padding: 10px 12px; max-height: 130px; overflow: auto; overflow-wrap: anywhere; user-select: all; }
 
+/* Reglas de categorías */
+.msg-cats { grid-column: 1 / -1; min-width: 0; margin: 4px 0; }
+.rule-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.rule-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.rule-list li:last-child { border-bottom: 0; }
+.rule-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rule-name small, .past-row small { display: block; }
+.past-list { max-height: 50vh; overflow: auto; }
+.past-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+.past-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
 </style>
 </head>
 <body class="booting">
@@ -1774,6 +1785,19 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return result(e);
   }
 
+  /** Regla "usar siempre esta categoría con este comercio" (ver io/categorize.js). */
+  function validateCategoryRule(r, ctx) {
+    const e = {};
+    checkText(e, 'name', r.name, 'El nombre', 100, true);
+    if (r.type !== 'income' && r.type !== 'expense') e.type = 'Tipo inválido.';
+    if (typeof r.key !== 'string' || r.key.length < 2 || r.id !== 'rule:' + r.type + ':' + r.key) e.name = e.name || 'Escribe al menos 2 letras o números.';
+    const c = ctx && r.categoryId ? ctx.category(r.categoryId) : null;
+    if (!r.categoryId || (ctx && !c)) e.categoryId = 'Elige una categoría.';
+    else if (c && c.kind !== r.type) e.categoryId = 'La categoría no corresponde al tipo.';
+    else if (r.categoryId === FALLBACK_EXPENSE_CATEGORY || r.categoryId === FALLBACK_INCOME_CATEGORY) e.categoryId = '«Otros» no se puede asignar siempre: elige otra categoría.';
+    return result(e);
+  }
+
   const VALIDATORS = {
     accounts: validateAccount, categories: validateCategory, transactions: validateTransaction,
     recurring: validateRecurring, budgets: validateBudget, goals: validateGoal,
@@ -1785,7 +1809,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     FREQUENCIES, INVESTMENT_TYPES, DEBT_KINDS, GOAL_KINDS, ASSET_KINDS, DEFAULT_CATEGORIES, EXPENSE_GROUPS,
     FALLBACK_EXPENSE_CATEGORY, FALLBACK_INCOME_CATEGORY, INTEREST_CATEGORY, DEFAULT_SETTINGS,
     validateTransaction, validateAccount, validateCategory, validateRecurring, validateBudget, validateGoal,
-    validateInvestment, validateDebt, validateAsset, VALIDATORS
+    validateInvestment, validateDebt, validateAsset, validateCategoryRule, VALIDATORS
   };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
@@ -2487,6 +2511,12 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
           ops.push({ store: 'transactions', put: this.all('transactions').filter(t => t.categoryId === id).map(t => Object.assign({}, t, { categoryId: rep.id, subcategory: '' })) });
           ops.push({ store: 'recurring', put: this.all('recurring').filter(r => r.categoryId === id).map(r => Object.assign({}, r, { categoryId: rep.id, subcategory: '' })) });
         }
+        const rules = this.all('settings').filter(r => r.kind === 'categoryRule' && r.categoryId === id);
+        if (rules.length) {
+          const rep = this.get('categories', opts.replacementCategoryId), now = new Date().toISOString();
+          const keep = rep && rep.kind === rec.kind && rep.id !== id && rep.id !== S.FALLBACK_EXPENSE_CATEGORY && rep.id !== S.FALLBACK_INCOME_CATEGORY;
+          ops.push(keep ? { store: 'settings', put: rules.map(r => Object.assign({}, r, { categoryId: rep.id, updatedAt: now })) } : { store: 'settings', del: rules.map(r => r.id) });
+        }
         if (u.budgets) ops.push({ store: 'budgets', del: this.all('budgets').filter(b => b.categoryId === id).map(b => b.id) });
       }
       if ((store === 'investments' || store === 'debts') && (u.transactions || u.recurring)) {
@@ -2508,6 +2538,13 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       await this.adapter.bulkDelete(store, ids);
       this._removeCache(store, ids);
       this.emit({ store, action: 'bulk-delete' });
+    },
+
+    /** Aplica varias escrituras ya validadas en un solo lote: [{ store, put, del }]. */
+    async applyOps(ops) {
+      await this.adapter.batch(ops);
+      this._applyOps(ops);
+      this.emit({ store: ops.length === 1 ? ops[0].store : '*', action: 'bulk' });
     },
 
     _applyOps(ops) {
@@ -2540,8 +2577,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       const ops = [];
       const counts = {};
       for (const s of S.STORES) {
-        if (s === 'settings') continue;
-        const incoming = (data[s] || []).filter(r => r && r.id && !this.index[s].has(r.id));
+        // De la configuración solo se agregan las reglas de categorías; 'main' se conserva.
+        const incoming = (data[s] || []).filter(r => r && r.id && !this.index[s].has(r.id) && (s !== 'settings' || r.kind === 'categoryRule'));
         counts[s] = incoming.length;
         if (incoming.length) ops.push({ store: s, put: incoming });
       }
@@ -4716,6 +4753,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         if (seen.has(rec.id)) { invalid.push({ store: s, id: rec.id, reason: 'Id duplicado.' }); continue; }
         seen.add(rec.id);
         let v;
+        if (s === 'settings' && rec.kind === 'categoryRule') continue;     // se validan al final, cuando ya se conocen las categorías
         if (s === 'settings') v = { ok: rec.id === 'main' && (!rec.currency || !!U.CURRENCIES[rec.currency]), errors: { currency: 'Configuración inválida.' } };
         else if (s === 'categories') v = S.validateCategory(rec, clean.categories);
         else if (s === 'budgets') v = S.validateBudget(rec, ctx, clean.budgets);
@@ -4725,6 +4763,11 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         clean[s].push(rec);
         ids[s].set(rec.id, rec);
       }
+    }
+    for (const rec of raw.settings || []) {
+      if (!rec || rec.kind !== 'categoryRule' || clean.settings.some(r => r.id === rec.id)) continue;
+      const v = S.validateCategoryRule(rec, ctx);
+      if (v.ok) clean.settings.push(rec); else invalid.push({ store: 'settings', id: String(rec.id), reason: Object.values(v.errors)[0] });
     }
     const counts = {};
     for (const s of S.STORES) counts[s] = clean[s].length;
@@ -5553,6 +5596,116 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
 </script>
   <script>
+/* js/io/categorize.js */
+/* =========================================================================
+ * io/categorize.js — Qué categoría le toca a un comercio.
+ *
+ * Orden: regla guardada por la persona → historial del mismo comercio →
+ * palabras clave (RULES de io/statement.js, la misma lista de los extractos).
+ * Si nada es claro no se adivina: queda sin categoría y se revisa.
+ * "Otros" nunca se asigna sola ni se usa para aprender.
+ *
+ * Cada regla es un registro de la colección «settings» con id propio, aparte de
+ * la configuración ('main'). Así se sincroniza y se respalda sin cambiar la base
+ * de datos, y dos dispositivos que crean reglas distintas no se pisan.
+ *   { id: 'rule:tipo:clave', kind: 'categoryRule', type, key, name, categoryId, person }
+ * Sin DOM: se prueba en Node.
+ * ========================================================================= */
+(function (F) {
+  'use strict';
+  const U = F.utils, S = F.schema;
+  const isOther = id => id === S.FALLBACK_EXPENSE_CATEGORY || id === S.FALLBACK_INCOME_CATEGORY;
+  // Palabras que solas no identifican un comercio: "Tienda" no es "Tienda Don Jose".
+  const GENERIC = new Set('el la los las de del en y a almacen almacenes bar cafe cafeteria comercio compra drogueria farmacia hotel mercado minimercado movimiento nomina pago panaderia restaurante super supermercado tienda transferencia'.split(' '));
+
+  /** Clave de un comercio o persona: sin tildes, signos ni prefijos ("Envío a Ana Ruiz" → "ana ruiz"). */
+  function merchantKey(s) {
+    return U.normalizeText(s).split(/[^a-z0-9]+/).filter(Boolean).join(' ').replace(/^(envio a|compra en|pago en|pago pse) /, '').slice(0, 80);
+  }
+  const startsWith = (a, b) => a === b || a.startsWith(b + ' ');
+  function sameMerchant(a, b) {
+    if (a.length < 2 || b.length < 2) return false;
+    if (a === b) return true;
+    const [long, short] = a.length > b.length ? [a, b] : [b, a];
+    return short.length >= 3 && startsWith(long, short) && !short.split(' ').every(w => GENERIC.has(w));
+  }
+
+  // ================= Reglas de la persona =================
+  const ruleId = (type, key) => 'rule:' + type + ':' + key;
+  const isRule = r => !!r && r.kind === 'categoryRule';
+  function rules(St) { return St.all('settings').filter(isRule).sort((a, b) => a.name.localeCompare(b.name)); }
+  /** Una regla de persona exige el nombre exacto; una de comercio cubre sus sucursales ("Exito" → "Exito Calle 80"). */
+  function ruleMatches(rule, type, key, person) {
+    return rule.type === type && !!key && (rule.person || person ? rule.key === key : startsWith(key, rule.key));
+  }
+  function usable(St, categoryId, type) {
+    const c = St.get('categories', categoryId);
+    return !!c && !c.archived && c.kind === type && !isOther(c.id);
+  }
+  function findRule(St, type, description, person) {
+    const key = merchantKey(description);
+    return rules(St).filter(r => ruleMatches(r, type, key, person) && usable(St, r.categoryId, type)).sort((a, b) => b.key.length - a.key.length)[0] || null;
+  }
+  /** Crea o cambia una regla. oldId: la que se está editando. Devuelve { rule, prev }. */
+  async function saveRule(St, data, oldId) {
+    const key = merchantKey(data.name), id = ruleId(data.type, key), prev = St.get('settings', id) || null, now = new Date().toISOString();
+    const rule = { id, kind: 'categoryRule', type: data.type, key, name: String(data.name || '').replace(/^env[ií]o a\s+/i, '').trim(), categoryId: data.categoryId, person: !!data.person,
+      createdAt: (prev && prev.createdAt) || now, updatedAt: now };
+    const v = S.validateCategoryRule(rule, St.ctx());
+    if (!v.ok) throw new F.ValidationError(v.errors);
+    if (oldId && oldId !== id && prev) throw new F.ValidationError({ name: 'Ya hay una regla para ese nombre.' });
+    await St.applyOps([{ store: 'settings', put: [rule], del: oldId && oldId !== id ? [oldId] : [] }]);
+    return { rule, prev };
+  }
+  function removeRule(St, id) { return St.applyOps([{ store: 'settings', del: [id] }]); }
+  /** Movimientos anteriores de ese comercio que siguen en "Otros". */
+  function pastInOthers(St, rule) {
+    return St.all('transactions').filter(t => t.type === rule.type && isOther(t.categoryId) && ruleMatches(rule, t.type, merchantKey(t.description), false)).sort((a, b) => (a.date < b.date ? 1 : -1));
+  }
+  /** Cambia solo los movimientos indicados que todavía estén en "Otros". Devuelve cómo estaban. */
+  async function applyToPast(St, rule, ids) {
+    const before = ids.map(id => St.get('transactions', id)).filter(t => t && isOther(t.categoryId)).map(t => U.deepClone(t)), now = new Date().toISOString();
+    if (before.length) await St.applyOps([{ store: 'transactions', put: before.map(t => Object.assign({}, t, { categoryId: rule.categoryId, subcategory: '', updatedAt: now })) }]);
+    return before;
+  }
+
+  // ================= Historial =================
+  /** Categorías usadas con el mismo comercio, de la más a la menos usada. */
+  function history(St, type, description) {
+    const key = merchantKey(description), found = new Map();
+    for (const t of St.all('transactions')) {
+      if (t.type !== type || !t.description || !usable(St, t.categoryId, type) || !sameMerchant(key, merchantKey(t.description))) continue;
+      const h = found.get(t.categoryId) || { categoryId: t.categoryId, count: 0, last: '' };
+      h.count++; if (t.date > h.last) h.last = t.date;
+      found.set(t.categoryId, h);
+    }
+    return [...found.values()].sort((a, b) => b.count - a.count || (a.last < b.last ? 1 : -1));
+  }
+
+  /**
+   * p: { description, type, person }
+   * → { categoryId (segura, o ''), suggestion (para revisar, o ''), source: 'rule'|'history'|'keywords'|'', reason }
+   */
+  function resolve(St, p) {
+    const none = (reason, suggestion) => ({ categoryId: '', suggestion: suggestion || '', source: '', reason });
+    if (!p || (p.type !== 'income' && p.type !== 'expense')) return none('');
+    if (merchantKey(p.description).length < 2) return none('No sé qué categoría usar.');
+    const sure = (categoryId, source) => ({ categoryId, suggestion: categoryId, source, reason: '' });
+    const rule = findRule(St, p.type, p.description, p.person);
+    if (rule) return sure(rule.categoryId, 'rule');
+    const h = history(St, p.type, p.description);
+    if (p.person) return none('Es un envío a una persona.', h.length ? h[0].categoryId : '');
+    if (h.length > 1) return none('Has usado varias categorías con este comercio.', h[0].categoryId);
+    if (h.length) return sure(h[0].categoryId, 'history');
+    const byWord = F.statement.ruleCategory(U.normalizeText(p.description), p.type);
+    return usable(St, byWord, p.type) ? sure(byWord, 'keywords') : none('No sé qué categoría usar.');
+  }
+
+  F.categorize = { isOther, isRule, merchantKey, sameMerchant, rules, findRule, saveRule, removeRule, pastInOthers, applyToPast, history, resolve };
+})(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
+
+</script>
+  <script>
 /* js/io/bank-text.js */
 /* =========================================================================
  * io/bank-text.js — Convierte el texto de un SMS o notificación de banco o
@@ -5611,7 +5764,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   }
   function after(text, words) {
     for (const w of words) {
-      const m = text.match(new RegExp('\\b' + w + '\\s+(.+?)' + STOP, 'i'));
+      const m = text.match(new RegExp('\\b' + w + '\\s+(?!(?:tu|su|tus|sus)\\b)(.+?)' + STOP, 'i'));
       if (m) { const n = cleanName(m[1]); if (n) return n; }
     }
     return '';
@@ -5666,20 +5819,30 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return best;
   }
 
-  /** Categoría usada antes con una descripción parecida (aprende de tu historial). */
+  /** Categoría usada antes con una descripción parecida (aprende de tu historial, menos de "Otros"). Solo para extractos. */
   function guessCategory(transactions, p) {
     if (!p || !p.description || p.type === 'transfer') return '';
     const key = U.normalizeText(p.description).replace(/^envio a /, '').split(' ').filter(w => w.length > 2).slice(0, 2).join(' ');
     if (!key) return '';
     let found = null;
     for (const t of transactions) {
-      if (t.type !== p.type || !t.categoryId || !t.description) continue;
+      if (t.type !== p.type || !t.categoryId || !t.description || F.categorize.isOther(t.categoryId)) continue;
       if (U.normalizeText(t.description).includes(key) && (!found || t.date > found.date)) found = t;
     }
     return found ? found.categoryId : '';
   }
 
   const BRANDS = /^(visa|mastercard|master|amex)$/;
+  /**
+   * ¿El dinero va a una persona? Todo envío o transferencia, y también "pagaste $X a FULANO":
+   * no hay cómo distinguirlo de una persona, salvo que sea un comercio conocido (RULES).
+   */
+  function isPersonSend(p) {
+    if (p.type !== 'expense') return false;
+    if (/\b(envi(o|os|aste|ado|ada)|transf\w*|traslad\w*|consign\w*|giro|giraste)\b/.test(p.words)) return true;
+    return !after(p.raw, ['en']) && !!after(p.raw, ['a']) && !F.statement.ruleCategory(U.normalizeText(p.description), 'expense');
+  }
+
   /** Preset para el formulario de movimiento. `source` (quién envía) ayuda a sugerir la cuenta. */
   function toPreset(St, raw, source) {
     const p = parse(raw);
@@ -5699,9 +5862,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       if (cards.length === 1 && !debts.length) { preset.type = 'transfer'; preset.toAccountId = cards[0].id; }
       else if (debts.length === 1 && !cards.length) { preset.type = 'debt_payment'; preset.debtId = debts[0].id; }
     } else if (acc) preset.accountId = acc.id;
-    const cat = guessCategory(St.all('transactions'), p);
-    if (cat) preset.categoryId = cat;
-    return { preset, parsed: p };
+    const category = F.categorize.resolve(St, { description: preset.description, type: preset.type, person: isPersonSend(p) });
+    if (category.suggestion) preset.categoryId = category.suggestion;
+    return { preset, parsed: p, category };
   }
 
   // ================= Privacidad =================
@@ -5760,23 +5923,6 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return { account };
   }
 
-  /** Categoría que SIEMPRE has usado con ese comercio; '' si no hay historial o no es constante. */
-  function knownCategory(St, p) {
-    const clean = s => wordsOf(s).join(' ').replace(/^envio a /, '');
-    const key = clean(p.description);
-    if (key.length < 3) return '';
-    const starts = (a, b) => a === b || a.startsWith(b + ' ');
-    const cats = new Set();
-    for (const t of St.all('transactions')) {
-      if (t.type !== p.type || !t.categoryId || !t.description) continue;
-      const d = clean(t.description);
-      if (d.length >= 3 && (starts(d, key) || starts(key, d))) cats.add(t.categoryId);
-    }
-    if (cats.size !== 1) return '';
-    const c = St.get('categories', [...cats][0]);
-    return c && !c.archived ? c.id : '';
-  }
-
   /** Fecha del movimiento: la del texto o, si no trae, la de recepción. `doubt` si no son cercanas. */
   function resolveDate(text, received) {
     const full = /\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b|\b\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}\b/.test(text);
@@ -5794,7 +5940,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
   /**
    * Decide qué hacer con un mensaje. msg: { text, source, receivedAt (ms) }
-   * → { action: 'ignore' | 'save' | 'review', reason, preset, tx (listo para guardar, o null) }
+   * → { action: 'ignore' | 'save' | 'review', reason, preset, tx (listo para guardar, o null),
+   *     merchant, person, unclear (falta elegir la categoría), txWith(categoryId) }
    * Ante cualquier duda, 'review': es mejor preguntar que registrar mal.
    */
   function classify(St, msg) {
@@ -5818,15 +5965,19 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     preset.date = when.date;
     const id = identifyAccount(St.all('accounts'), text, source);
     /** Movimiento listo, o null si a la sugerencia le falta algo o la cuenta no es segura. */
-    const ready = () => {
+    const ready = categoryId => {
       if (!id.account || preset.accountId !== id.account.id || id.account.currency !== U.getBaseCurrency()) return null;
-      const cat = St.get('categories', preset.categoryId), plain = preset.type === 'income' || preset.type === 'expense';
-      const t = { type: preset.type, amount: preset.amount, date: preset.date, accountId: preset.accountId, toAccountId: preset.toAccountId || null, categoryId: plain ? preset.categoryId || null : null,
+      const cat = St.get('categories', categoryId), plain = preset.type === 'income' || preset.type === 'expense';
+      const t = { type: preset.type, amount: preset.amount, date: preset.date, accountId: preset.accountId, toAccountId: preset.toAccountId || null, categoryId: plain ? categoryId || null : null,
         subcategory: '', description: preset.description || '', paymentMethod: '', tags: [], notes: '', person: 'personal', nature: preset.type === 'expense' ? (cat && cat.nature) || 'variable' : undefined, recurring: false, recurringId: null };
       return St.validate('transactions', t).ok ? t : null;
     };
     // sure = el valor y el tipo son claros: se puede ofrecer "Guardar" sin abrir el formulario.
-    const review = (reason, sure) => ({ action: 'review', reason, preset, tx: sure ? ready() : null });
+    const choice = r ? r.category : { categoryId: '', suggestion: '' };
+    const plain = preset.type === 'income' || preset.type === 'expense';
+    const info = { merchant: (plain && preset.description) || '', person: !!r && isPersonSend(r.parsed), unclear: plain && !choice.categoryId };
+    // Una sugerencia no basta para guardar: la categoría la confirma la persona.
+    const review = (reason, sure) => Object.assign({ action: 'review', reason, preset, tx: sure ? ready(choice.categoryId) : null, txWith: c => (sure ? ready(c) : null) }, info);
     if (!r) return review('No encontré un valor.');
     const p = r.parsed;
     if (mixed || CODE.test(n) || PREAPPROVED.test(n) || PROMO.test(n) || BILL.test(n)) return review('Mezcla un movimiento con otra información.');
@@ -5846,15 +5997,13 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     if (id.account.currency !== U.getBaseCurrency()) return review('La cuenta está en otra moneda.');
     if (when.doubt) return review('La fecha del mensaje no es clara.');
     if (St.all('transactions').some(t => t.date === preset.date && t.amount === preset.amount && (t.accountId === id.account.id || t.toAccountId === id.account.id))) return review('Ya hay un movimiento igual ese día. Puede ser repetido.', true);
-    const categoryId = knownCategory(St, p);
-    if (!categoryId) return review('No sé qué categoría usar.', true);
-    preset.categoryId = categoryId;
-    const tx = ready();
+    if (!choice.categoryId) return review(choice.reason, true);
+    const tx = ready(choice.categoryId);
     if (!tx) return review('Falta algún dato.');
-    return { action: 'save', reason: '', preset, tx };
+    return Object.assign({ action: 'save', reason: '', preset, tx, txWith: ready }, info);
   }
 
-  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset, classify, maskNumbers, colombiaDate, identifyAccount };
+  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset, classify, maskNumbers, colombiaDate, identifyAccount, isPersonSend };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -5896,9 +6045,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     [/\b(n[oó]mina|salario|sueldo)\b/i, 'cat_salario', 'income'],
     [/\b(rendimientos?|intereses (?:ganados|ahorro|abonados))\b/i, 'cat_rendimientos', 'income'],
     [/\b(netflix|spotify|disney|hbo|max\.com|prime video|amazon prime|youtube|apple\.com|icloud|google (?:one|storage|play)|chatgpt|openai|deezer|crunchyroll|paramount|smart ?fit|bodytech)\b/i, 'cat_suscripciones'],
-    [/\b(rappi|ifood|didi food|domicilios|mcdonald|burger|kfc|frisby|crepes|el corral|juan valdez|starbucks|tostao|oma|restaurante|pizza|sushi)\b/i, 'cat_restaurantes'],
-    [/\b(exito|[eé]xito|carulla|jumbo|olimpica|ol[ií]mpica|d1|ara|isimo|makro|surtimax|mercado|supermercado|fruver|panader[ií]a|metro|euro supermercados|colsubsidio merc)\b/i, 'cat_alimentacion'],
-    [/\b(uber|didi|cabify|indriver|beat|transmilenio|tullave|tu llave|sitp|metro de medell|civica|peaje|terpel|primax|biomax|esso|texaco|mobil|gasolina|parqueadero|parking)\b/i, 'cat_transporte'],
+    [/\b(rappi|ifood|didi food|domicilios|mcdonald|burger|kfc|frisby|crepes|el corral|juan valdez|starbucks|tostao|oma|uber ?eats|restaurante|pizza|sushi)\b/i, 'cat_restaurantes'],
+    [/\b(exito|[eé]xito|carulla|jumbo|olimpica|ol[ií]mpica|d1|ara|isimo|makro|surtimax|mercado(?! ?(?:libre|pago))|supermercado|fruver|panader[ií]a|metro(?! de )|euro supermercados|colsubsidio merc)\b/i, 'cat_alimentacion'],
+    [/\b(uber|didi|cabify|indriver|beat|transmilenio|tullave|tu llave|sitp|metro de medell[ií]n|civica|peaje|terpel|primax|biomax|esso|texaco|mobil|gasolina|parqueadero|parking)\b/i, 'cat_transporte'],
     [/\b(epm|enel|codensa|vanti|gas natural|acueducto|eaab|emcali|air-?e|afinia|celsia|essa|aseo)\b/i, 'cat_servicios'],
     [/\b(claro|movistar|tigo|wom|etb|une|virgin mobile)\b/i, 'cat_comunicaciones'],
     [/\b(droguer[ií]a|farmacia|cruz verde|farmatodo|locatel|pasteur|colsanitas|sura|compensar|eps|cl[ií]nica|laboratorio|odontolog)\b/i, 'cat_salud'],
@@ -6059,7 +6208,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       }
       let categoryId = '';
       if (type === 'income' || type === 'expense') {
-        categoryId = F.bankText.guessCategory(txs, { description: r.description, type }) || ruleCategory(n, type) || (type === 'income' ? 'cat_otros_ing' : 'cat_otros');
+        const rule = F.categorize.findRule(St, type, r.description, false);
+        categoryId = (rule && rule.categoryId) || F.bankText.guessCategory(txs, { description: r.description, type }) || ruleCategory(n, type) || (type === 'income' ? 'cat_otros_ing' : 'cat_otros');
         if (!St.get('categories', categoryId)) categoryId = type === 'income' ? 'cat_otros_ing' : 'cat_otros';
       }
       const duplicate = existing.has(r.date + '|' + U.round2(r.amount));
@@ -7086,7 +7236,8 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
   /**
    * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales),
-   *   save(tx) (opcional: reemplaza el guardado), title, onSaved }
+   *   save(tx) (opcional: reemplaza el guardado), title, onSaved(tx, { remember }),
+   *   remember (texto de la opción "Usar siempre para este comercio") }
    */
   function open(opts) {
     opts = opts || {};
@@ -7137,6 +7288,9 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         if (cat && cat.subcategories && cat.subcategories.length) {
           h += '<div class="field sub"><span class="lbl">Subcategoría <em>opcional</em></span><div class="chips small">' + cat.subcategories.map(s => chip('subcategory', s, esc(s), s === state.subcategory)).join('') + '</div></div>';
         }
+      }
+      if (opts.remember && (t === 'income' || t === 'expense') && state.categoryId && !F.categorize.isOther(state.categoryId)) {
+        h += '<label class="switch"><input type="checkbox" name="remember"' + (state.remember ? ' checked' : '') + '><span>' + esc(opts.remember) + '</span></label>';
       }
       // Cuentas
       const accLabel = { income: 'Cuenta que recibe', expense: 'Pagado con', transfer: 'Desde', saving: 'Desde', investment: 'Desde la cuenta', investment_withdrawal: 'Cuenta que recibe', debt_payment: 'Cuenta', loan_received: 'Cuenta que recibe', loan_given: 'Desde la cuenta' }[t];
@@ -7230,7 +7384,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       const ia = form.querySelector('[name=interestAmount]');
       if (ia) state.interestAmount = ia.value.trim() === '' ? 0 : U.parseAmount(ia.value);
       const det = form.querySelector('details.more'); if (det) state.showMore = det.open;
-      for (const k of ['makeRecurring', 'autoConfirm', 'isSubscription']) { const c = form.querySelector('[name=' + k + ']'); if (c) state[k] = c.checked; }
+      for (const k of ['makeRecurring', 'autoConfirm', 'isSubscription', 'remember']) { const c = form.querySelector('[name=' + k + ']'); if (c) state[k] = c.checked; }
     }
 
     function updateHints() {
@@ -7361,7 +7515,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
           tx.recurringId = rule.id;
         }
         const saved = await (opts.save ? opts.save(tx) : St.save('transactions', tx));
-        if (opts.onSaved) await opts.onSaved(saved);
+        if (opts.onSaved) await opts.onSaved(saved, { remember: !!form.querySelector('[name=remember]:checked') });
         if (!editing) {
           const lu = Object.assign({}, St.settings().lastUsed || {}); lu[tx.type] = tx.accountId;
           St.saveSettings({ lastUsed: lu });
@@ -7414,7 +7568,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
     return out;
   }
 
-  F.txForm = { open, groupedCategoryOptions };
+  F.txForm = { open, groupedCategoryOptions, categoriesByUsage };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
 
 </script>
@@ -7934,6 +8088,105 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 
 </script>
   <script>
+/* js/ui/views/rules.js */
+/* =========================================================================
+ * ui/views/rules.js — "Usar siempre para este comercio": guardar la regla,
+ * ofrecer aplicarla a lo anterior y administrarla en Ajustes.
+ * La lógica está en io/categorize.js.
+ * ========================================================================= */
+(function (F) {
+  'use strict';
+  const U = F.utils, S = F.schema, St = F.Store, ui = F.ui, vh = F.vh, Z = F.categorize;
+  const esc = U.escapeHTML;
+  const fail = e => ui.toast('No se pudo guardar: ' + e.message, { type: 'error' });
+  const catName = id => (St.get('categories', id) || { name: 'categoría eliminada' }).name;
+
+  /** Texto de la opción, o '' si no hay un nombre al cual asociar la regla. */
+  function offer(merchant, person) {
+    const name = String(merchant || '').replace(/^env[ií]o a\s+/i, '');
+    return Z.merchantKey(merchant).length < 2 ? '' : 'Usar siempre para ' + (person ? 'esta persona' : 'este comercio') + ': ' + name;
+  }
+
+  /** Muestra los movimientos en "Otros" que coinciden y cambia solo los marcados. */
+  function askPast(rule) {
+    const list = Z.pastInOthers(St, rule);
+    if (!list.length) return;
+    const m = ui.modal({
+      title: 'Movimientos anteriores en «Otros»',
+      body: '<p>' + (list.length === 1 ? 'Hay 1 movimiento de' : 'Hay ' + list.length + ' movimientos de') + ' <b>' + esc(rule.name) + '</b> en «Otros». ¿Quieres pasarlos a <b>' + esc(catName(rule.categoryId)) + '</b>?</p><div class="past-list">' +
+        list.map(t => '<label class="past-row"><input type="checkbox" checked value="' + esc(t.id) + '"><span>' + esc(t.description) + '<small class="muted">' + esc(U.dateLabel(t.date)) + ' · ' + esc((St.get('accounts', t.accountId) || {}).name || '') + '</small></span>' + ui.amt(t.amount, { currency: (St.get('accounts', t.accountId) || {}).currency }) + '</label>').join('') + '</div>',
+      footer: '<button type="button" class="btn ghost" data-close>No cambiar</button><button type="button" class="btn primary" data-go></button>'
+    });
+    const go = m.el.querySelector('[data-go]'), picked = () => [...m.el.querySelectorAll('.past-row input:checked')].map(i => i.value);
+    const count = () => { const n = picked().length; go.textContent = 'Cambiar ' + n; go.disabled = !n; };
+    m.el.addEventListener('change', count); count();
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const before = await Z.applyToPast(St, rule, picked());
+        m.close();
+        ui.toast(before.length === 1 ? '1 movimiento cambiado' : before.length + ' movimientos cambiados', { timeout: 9000, action: { label: 'Deshacer', fn: () => {
+          // Solo se devuelve la categoría: si se editó algo más, se respeta.
+          const put = before.map(b => ({ b, now: St.get('transactions', b.id) })).filter(x => x.now && x.now.categoryId === rule.categoryId)
+            .map(x => Object.assign({}, x.now, { categoryId: x.b.categoryId, subcategory: x.b.subcategory || '', updatedAt: new Date().toISOString() }));
+          if (put.length) St.applyOps([{ store: 'transactions', put }]).catch(fail);
+        } } });
+      } catch (e) { go.disabled = false; fail(e); }
+    });
+  }
+  /** Guarda la regla y pregunta por los movimientos anteriores. */
+  async function remember(data) {
+    try {
+      const { rule, prev } = await Z.saveRule(St, data);
+      ui.toast('Regla guardada: ' + rule.name + ' → ' + catName(rule.categoryId), { action: { label: 'Deshacer', fn: () => {
+        (prev ? St.applyOps([{ store: 'settings', put: [prev] }]) : Z.removeRule(St, rule.id)).catch(fail);
+      } } });
+      askPast(rule);
+    } catch (e) { fail(e); }
+  }
+
+  // ============================ Ajustes ============================
+  function card() {
+    const list = Z.rules(St);
+    return vh.card('Reglas de categorías', '<p class="muted small">Un comercio o una persona con regla siempre usa la misma categoría en los mensajes y extractos. Se crean al revisar un mensaje, con «Usar siempre».</p>' +
+      (list.length ? '<ul class="rule-list">' + list.map(r => {
+        const c = St.get('categories', r.categoryId);
+        return '<li><i class="dot" style="background:' + esc((c && c.color) || '#888') + '"></i><span class="rule-name">' + esc(r.name) + '<small class="muted">' + esc(catName(r.categoryId)) + ' · ' + (r.type === 'income' ? 'ingreso' : 'gasto') + (r.person ? ' · persona' : '') + (c && c.archived ? ' · categoría archivada: no se aplica' : '') + '</small></span>' +
+          '<button class="btn small ghost" data-rule-edit="' + esc(r.id) + '" aria-label="Editar la regla de ' + esc(r.name) + '">Editar</button><button class="btn small ghost" data-rule-del="' + esc(r.id) + '" aria-label="Borrar la regla de ' + esc(r.name) + '">Borrar</button></li>';
+      }).join('') + '</ul>' : '<p>Aún no tienes reglas.</p>'), { icon: 'tag', cls: 'rules-card' });
+  }
+  function edit(rule) {
+    const cats = St.all('categories').filter(c => c.kind === rule.type && (!c.archived || c.id === rule.categoryId) && !Z.isOther(c.id)).sort((a, b) => a.name.localeCompare(b.name));
+    const m = ui.modal({
+      title: 'Editar regla', size: 'small',
+      body: '<form novalidate><label class="field" data-field="name"><span class="lbl">' + (rule.person ? 'Persona' : 'Comercio') + '</span><input name="name" maxlength="80" autocomplete="off" value="' + esc(rule.name) + '"><span class="hint">' +
+        (rule.person ? 'Se aplica cuando el nombre es exactamente este.' : 'Se aplica cuando el nombre empieza así: «Exito» incluye «Exito Calle 80».') + '</span></label>' +
+        '<label class="field" data-field="categoryId"><span class="lbl">Categoría</span><select name="categoryId">' + ui.options(cats.map(c => ({ value: c.id, label: c.name })), rule.categoryId) + '</select></label><div class="form-errors"></div></form>',
+      footer: '<button type="button" class="btn ghost" data-close>Cancelar</button><button type="button" class="btn primary" data-go>Guardar</button>'
+    });
+    const form = m.el.querySelector('form');
+    const save = async () => {
+      try {
+        const r = await Z.saveRule(St, { name: form.elements.name.value, categoryId: form.elements.categoryId.value, type: rule.type, person: rule.person }, rule.id);
+        m.close(); ui.toast('Regla actualizada'); askPast(r.rule);
+      } catch (e) { if (e.errors) ui.showErrors(form, e.errors); else fail(e); }
+    };
+    form.addEventListener('submit', e => { e.preventDefault(); save(); });
+    m.el.querySelector('[data-go]').addEventListener('click', save);
+  }
+  function bind(el) {
+    el.querySelectorAll('[data-rule-edit]').forEach(b => b.addEventListener('click', () => { const r = St.get('settings', b.dataset.ruleEdit); if (r) edit(r); }));
+    el.querySelectorAll('[data-rule-del]').forEach(b => b.addEventListener('click', () => {
+      const r = St.get('settings', b.dataset.ruleDel);
+      if (r) Z.removeRule(St, r.id).then(() => ui.toast('Regla borrada', { action: { label: 'Deshacer', fn: () => St.applyOps([{ store: 'settings', put: [r] }]).catch(fail) } }), fail);
+    }));
+  }
+
+  F.rulesUI = { offer, remember, askPast, card, bind };
+})(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
+
+</script>
+  <script>
 /* js/ui/views/inbox.js */
 /* =========================================================================
  * ui/views/inbox.js — Bandeja de mensajes: tarjeta "Por revisar" en Inicio y
@@ -7944,20 +8197,38 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   const U = F.utils, S = F.schema, St = F.Store, ui = F.ui, vh = F.vh, T = F.inboxTools;
   const esc = U.escapeHTML;
   const SHOWN = 5;
+  const CHIPS = 6;
   let expanded = false, bank = '';
+  const picks = new Map();        // mensaje → { categoryId, always }: lo elegido antes de guardar
 
   // ============================ Por revisar (Inicio) ============================
+  /** Categoría elegida con un toque; si no, la sugerida. */
+  function choice(r) {
+    const pick = picks.get(r.item.id) || {};
+    const categoryId = pick.categoryId || r.preset.categoryId || '';
+    return { categoryId, always: !!pick.always, tx: r.unclear ? (categoryId ? r.txWith(categoryId) : null) : r.tx };
+  }
+  /** Las categorías que más se usan, a un toque. Solo cuando la app no sabe cuál es. */
+  function categoryPicker(r, ch) {
+    if (!r.unclear) return '';
+    const cats = F.txForm.categoriesByUsage(r.preset.type).filter(c => !F.categorize.isOther(c.id)), top = cats.slice(0, CHIPS);
+    for (const id of [r.preset.categoryId, ch.categoryId]) { const c = id && !top.some(x => x.id === id) && cats.find(x => x.id === id); if (c) top.push(c); }
+    const id = esc(r.item.id), offer = ch.categoryId && !F.categorize.isOther(ch.categoryId) && F.rulesUI.offer(r.merchant, r.person);
+    return '<div class="msg-cats"><div class="chips small" role="group" aria-label="Categoría">' + top.map(c => '<button type="button" class="chip' + (c.id === ch.categoryId ? ' on' : '') + '" aria-pressed="' + (c.id === ch.categoryId) + '" data-msg-cat="' + esc(c.id) + '" data-msg="' + id + '"><i class="dot" style="background:' + esc(c.color || '#888') + '"></i>' + esc(c.name) + (c.id === r.preset.categoryId ? '<small>sugerida</small>' : '') + '</button>').join('') +
+      '<select class="chip-select" data-msg-cat-all="' + id + '" aria-label="Todas las categorías"><option value="">Todas…</option>' + F.txForm.groupedCategoryOptions(r.preset.type, ch.categoryId) + '</select></div>' +
+      (offer ? '<label class="switch"><input type="checkbox" data-msg-always="' + id + '"' + (ch.always ? ' checked' : '') + '><span>' + esc(offer) + '</span></label>' : '') + '</div>';
+  }
   function row(r) {
-    const p = r.preset, it = r.item;
+    const p = r.preset, it = r.item, ch = choice(r);
     const sign = p.type === 'income' ? 1 : p.type === 'expense' || p.type === 'debt_payment' ? -1 : 0;
     const name = x => (x ? x.name : '');
     const from = name(St.get('accounts', p.accountId)), to = name(St.get('accounts', p.toAccountId));
-    const meta = [U.relativeDayLabel(p.date), from && to ? from + ' → ' + to : from || (to && '→ ' + to), name(St.get('categories', p.categoryId))].filter(Boolean).join(' · ');
+    const meta = [U.relativeDayLabel(p.date), from && to ? from + ' → ' + to : from || (to && '→ ' + to), r.unclear ? '' : name(St.get('categories', p.categoryId))].filter(Boolean).join(' · ');
     const btn = (act, label, cls) => '<button class="btn small ' + cls + '" data-msg-act="' + act + '" data-msg="' + esc(it.id) + '">' + label + '</button>';
     return '<div class="pending"><div><strong>' + esc(p.description || S.TX_TYPES[p.type].label) + '</strong><span class="muted">' + esc(meta) + '</span></div>' +
       '<span>' + (p.amount ? (sign ? ui.amt(sign * p.amount, { sign: true, colored: true }) : ui.amt(p.amount)) : '—') + '</span>' +
-      '<div class="msg-info"><span class="badge warn">' + esc(r.reason) + '</span><p class="msg-text">' + esc((it.source && !U.normalizeText(it.text).startsWith(U.normalizeText(it.source)) ? it.source + ': ' : '') + F.bankText.maskNumbers(it.text)) + '</p></div>' +
-      '<div class="pending-actions">' + (r.tx ? btn('save', 'Guardar', 'primary') + btn('edit', 'Editar', 'ghost') : btn('edit', 'Completar y guardar', 'primary')) + btn('discard', 'Descartar', 'ghost') + '</div></div>';
+      '<div class="msg-info"><span class="badge warn">' + esc(r.reason) + '</span>' + '<p class="msg-text">' + esc((it.source && !U.normalizeText(it.text).startsWith(U.normalizeText(it.source)) ? it.source + ': ' : '') + F.bankText.maskNumbers(it.text)) + '</p></div>' + categoryPicker(r, ch) +
+      '<div class="pending-actions">' + (ch.tx ? btn('save', 'Guardar', 'primary') + btn('edit', 'Editar', 'ghost') : btn('edit', 'Completar y guardar', 'primary')) + btn('discard', 'Descartar', 'ghost') + '</div></div>';
   }
   function blockHTML() {
     const list = F.inbox ? F.inbox.reviews() : [];
@@ -7991,14 +8262,18 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   async function act(name, id) {
     const box = F.inbox, r = box && box.reviews().find(x => x.item.id === id);
     if (!r) { ui.toast('Ese mensaje ya se procesó.'); refresh(); return; }
+    const ch = choice(r);
+    const always = categoryId => { if (r.merchant) F.rulesUI.remember({ name: r.merchant, type: r.preset.type, person: r.person, categoryId }).then(() => box.pump()); };
     if (name === 'save') {
-      if (!r.tx) return act('edit', id);
-      try { const tx = await box.save(r.item, r.tx); ui.toast(label(tx), { action: { label: 'Deshacer', fn: () => undo([tx]) } }); }
+      if (!ch.tx) return act('edit', id);
+      try { const tx = await box.save(r.item, ch.tx); picks.delete(id); ui.toast(label(tx), { action: { label: 'Deshacer', fn: () => undo([tx]) } }); if (r.unclear && ch.always) always(tx.categoryId); }
       catch (e) { ui.toast('No se pudo guardar: ' + e.message, { type: 'error' }); }
     } else if (name === 'edit') {
       box.hold.add(id);                      // que no se registre solo mientras la persona lo edita
       const m = F.txForm.open({
-        type: r.preset.type, preset: r.preset, title: 'Revisar mensaje',
+        type: r.preset.type, preset: Object.assign({}, r.preset, { categoryId: ch.categoryId, remember: ch.always }), title: 'Revisar mensaje',
+        remember: F.rulesUI.offer(r.merchant, r.person),
+        onSaved: (tx, o) => { picks.delete(id); if (o.remember && tx.type === r.preset.type) always(tx.categoryId); },
         save: tx => { if (!box.find(id)) throw new Error('ese mensaje ya se registró en otro dispositivo.'); return box.save(r.item, tx); }
       });
       const watch = setInterval(() => { if (!m.el.isConnected) { clearInterval(watch); box.hold.delete(id); box.pump(); } }, 500);
@@ -8066,10 +8341,11 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   }
   function init() {
     document.addEventListener('click', e => {
-      const t = e.target.closest('[data-msg-act],[data-msg-more],[data-msg-set],[data-msg-copy]');
+      const t = e.target.closest('[data-msg-act],[data-msg-cat],[data-msg-more],[data-msg-set],[data-msg-copy]');
       if (!t || !F.inbox) return;
       e.preventDefault();
-      if (t.dataset.msgAct) act(t.dataset.msgAct, t.dataset.msg);
+      if (t.dataset.msgCat) pick(t.dataset.msg, { categoryId: t.dataset.msgCat });
+      else if (t.dataset.msgAct) act(t.dataset.msgAct, t.dataset.msg);
       else if (t.hasAttribute('data-msg-more')) { expanded = !expanded; refresh(); }
       else if (t.dataset.msgSet) setting(t.dataset.msgSet, t);
       else {
@@ -8077,7 +8353,14 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         Promise.resolve().then(() => navigator.clipboard.writeText(src.textContent)).then(() => ui.toast('Copiado'), () => ui.toast('No se pudo copiar: selecciona el texto y cópialo a mano.', { type: 'error' }));
       }
     });
-    document.addEventListener('change', e => { if (e.target.matches('[data-msg-auto]') && F.inbox) F.inbox.setAuto(e.target.checked); });
+    const pick = (id, patch) => { picks.set(id, Object.assign({}, picks.get(id), patch)); refresh(); };
+    document.addEventListener('change', e => {
+      const t = e.target;
+      if (!F.inbox) return;
+      if (t.matches('[data-msg-auto]')) F.inbox.setAuto(t.checked);
+      else if (t.matches('[data-msg-cat-all]') && t.value) pick(t.dataset.msgCatAll, { categoryId: t.value });
+      else if (t.matches('[data-msg-always]')) pick(t.dataset.msgAlways, { always: t.checked });
+    });
     document.addEventListener('input', e => {
       if (!e.target.matches('[data-msg-bank]') || !F.inbox) return;
       bank = e.target.value.trim();
@@ -9441,7 +9724,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       const data = Object.assign({}, v.data);
       const keepSettings = St.settings();
       const incomingSettings = (data.settings || []).find(s => s.id === 'main');
-      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true })];
+      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true }), ...(data.settings || []).filter(F.categorize.isRule)];
       try { await St.replaceAll(data); m.close(); ui.toast('Datos reemplazados correctamente.'); if (opts.onApplied) opts.onApplied('replace'); }
       catch (e) { ui.toast('No se pudo importar: ' + e.message + '. Tus datos no cambiaron.', { type: 'error', timeout: 8000 }); }
     });
@@ -9609,7 +9892,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         '<label class="field"><span class="lbl">Apariencia</span><select data-set="theme">' + ui.options({ auto: 'Automática (según el sistema)', light: 'Clara', dark: 'Oscura' }, st.theme || 'auto') + '</select></label>') +
       vh.card('Datos de ejemplo', '<p>Carga 12 meses de información ficticia para explorar gráficos, análisis y filtros. Se marcan como «demo» y se pueden eliminar sin afectar tus datos reales.</p><div class="btn-row">' +
         (St.hasDemo() ? '<button class="btn danger" data-act="remove-demo">Eliminar datos de ejemplo</button>' : '<button class="btn" data-act="load-demo">Cargar datos de ejemplo</button>') + '</div>') + '</div>' +
-      F.inboxUI.card() +
+      F.inboxUI.card() + F.rulesUI.card() +
       androidCard() +
       '<div class="grid-2">' + vh.card('Almacenamiento', '<div data-storage><p class="muted">Consultando…</p></div><table class="tbl compact"><tbody>' + counts.map(([k, n]) => '<tr><th>' + names[k] + '</th><td>' + U.plainNumber(n) + '</td></tr>').join('') + '</tbody></table>') +
       vh.card('Zona de cuidado', '<p>' + (St.adapter.kind === 'firestore' ? 'Elimina todos los datos de <b>tu cuenta</b> (en todos tus dispositivos).' : 'Elimina todos los datos de este navegador.') + ' Se descargará un respaldo antes de borrar.</p><button class="btn danger" data-wipe>Borrar todos los datos</button>', { cls: 'danger-zone' }) + '</div>' +
@@ -9633,6 +9916,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
       catch (_) { ui.toast('No se pudo copiar: selecciona el enlace y cópialo a mano.', { type: 'error' }); }
     });
     bindDrive(el);
+    F.rulesUI.bind(el);
     if (F.account) F.account.bind(el);
     const info = await St.adapter.estimate();
     const host = el.querySelector('[data-storage]');
@@ -9802,7 +10086,7 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
         if (cloudEmpty) {
           const data = Object.assign({}, v.data);
           const incoming = (data.settings || []).find(s => s.id === 'main');
-          data.settings = [Object.assign({}, St.settings(), incoming || {}, { id: 'main', privacyNoticeSeen: true })];
+          data.settings = [Object.assign({}, St.settings(), incoming || {}, { id: 'main', privacyNoticeSeen: true }), ...(data.settings || []).filter(F.categorize.isRule)];
           await St.replaceAll(data);
           ui.toast('Datos subidos a tu cuenta.');
         } else {
@@ -10111,7 +10395,11 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
   function openFromText(text) {
     const r = F.bankText && F.bankText.toPreset(St, text);
     if (!r) return false;
-    F.txForm.open({ type: r.preset.type, preset: r.preset });
+    const p = r.parsed, person = F.bankText.isPersonSend(p);
+    F.txForm.open({
+      type: r.preset.type, preset: r.preset, remember: F.rulesUI.offer(r.preset.description, person),
+      onSaved: (tx, o) => { if (o.remember && tx.type === r.preset.type) F.rulesUI.remember({ name: r.preset.description, type: tx.type, person, categoryId: tx.categoryId }); }
+    });
     ui.toast('Leído del mensaje: revisa los datos y guarda.', { timeout: 3500 });
     return true;
   }

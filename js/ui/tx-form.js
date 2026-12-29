@@ -39,7 +39,8 @@
 
   /**
    * Abre el formulario. opts: { type, tx (para editar), preset (valores iniciales),
-   *   save(tx) (opcional: reemplaza el guardado), title, onSaved }
+   *   save(tx) (opcional: reemplaza el guardado), title, onSaved(tx, { remember }),
+   *   remember (texto de la opción "Usar siempre para este comercio") }
    */
   function open(opts) {
     opts = opts || {};
@@ -90,6 +91,9 @@
         if (cat && cat.subcategories && cat.subcategories.length) {
           h += '<div class="field sub"><span class="lbl">Subcategoría <em>opcional</em></span><div class="chips small">' + cat.subcategories.map(s => chip('subcategory', s, esc(s), s === state.subcategory)).join('') + '</div></div>';
         }
+      }
+      if (opts.remember && (t === 'income' || t === 'expense') && state.categoryId && !F.categorize.isOther(state.categoryId)) {
+        h += '<label class="switch"><input type="checkbox" name="remember"' + (state.remember ? ' checked' : '') + '><span>' + esc(opts.remember) + '</span></label>';
       }
       // Cuentas
       const accLabel = { income: 'Cuenta que recibe', expense: 'Pagado con', transfer: 'Desde', saving: 'Desde', investment: 'Desde la cuenta', investment_withdrawal: 'Cuenta que recibe', debt_payment: 'Cuenta', loan_received: 'Cuenta que recibe', loan_given: 'Desde la cuenta' }[t];
@@ -183,7 +187,7 @@
       const ia = form.querySelector('[name=interestAmount]');
       if (ia) state.interestAmount = ia.value.trim() === '' ? 0 : U.parseAmount(ia.value);
       const det = form.querySelector('details.more'); if (det) state.showMore = det.open;
-      for (const k of ['makeRecurring', 'autoConfirm', 'isSubscription']) { const c = form.querySelector('[name=' + k + ']'); if (c) state[k] = c.checked; }
+      for (const k of ['makeRecurring', 'autoConfirm', 'isSubscription', 'remember']) { const c = form.querySelector('[name=' + k + ']'); if (c) state[k] = c.checked; }
     }
 
     function updateHints() {
@@ -314,7 +318,7 @@
           tx.recurringId = rule.id;
         }
         const saved = await (opts.save ? opts.save(tx) : St.save('transactions', tx));
-        if (opts.onSaved) await opts.onSaved(saved);
+        if (opts.onSaved) await opts.onSaved(saved, { remember: !!form.querySelector('[name=remember]:checked') });
         if (!editing) {
           const lu = Object.assign({}, St.settings().lastUsed || {}); lu[tx.type] = tx.accountId;
           St.saveSettings({ lastUsed: lu });
@@ -367,5 +371,5 @@
     return out;
   }
 
-  F.txForm = { open, groupedCategoryOptions };
+  F.txForm = { open, groupedCategoryOptions, categoriesByUsage };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

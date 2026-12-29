@@ -7,20 +7,38 @@
   const U = F.utils, S = F.schema, St = F.Store, ui = F.ui, vh = F.vh, T = F.inboxTools;
   const esc = U.escapeHTML;
   const SHOWN = 5;
+  const CHIPS = 6;
   let expanded = false, bank = '';
+  const picks = new Map();        // mensaje → { categoryId, always }: lo elegido antes de guardar
 
   // ============================ Por revisar (Inicio) ============================
+  /** Categoría elegida con un toque; si no, la sugerida. */
+  function choice(r) {
+    const pick = picks.get(r.item.id) || {};
+    const categoryId = pick.categoryId || r.preset.categoryId || '';
+    return { categoryId, always: !!pick.always, tx: r.unclear ? (categoryId ? r.txWith(categoryId) : null) : r.tx };
+  }
+  /** Las categorías que más se usan, a un toque. Solo cuando la app no sabe cuál es. */
+  function categoryPicker(r, ch) {
+    if (!r.unclear) return '';
+    const cats = F.txForm.categoriesByUsage(r.preset.type).filter(c => !F.categorize.isOther(c.id)), top = cats.slice(0, CHIPS);
+    for (const id of [r.preset.categoryId, ch.categoryId]) { const c = id && !top.some(x => x.id === id) && cats.find(x => x.id === id); if (c) top.push(c); }
+    const id = esc(r.item.id), offer = ch.categoryId && !F.categorize.isOther(ch.categoryId) && F.rulesUI.offer(r.merchant, r.person);
+    return '<div class="msg-cats"><div class="chips small" role="group" aria-label="Categoría">' + top.map(c => '<button type="button" class="chip' + (c.id === ch.categoryId ? ' on' : '') + '" aria-pressed="' + (c.id === ch.categoryId) + '" data-msg-cat="' + esc(c.id) + '" data-msg="' + id + '"><i class="dot" style="background:' + esc(c.color || '#888') + '"></i>' + esc(c.name) + (c.id === r.preset.categoryId ? '<small>sugerida</small>' : '') + '</button>').join('') +
+      '<select class="chip-select" data-msg-cat-all="' + id + '" aria-label="Todas las categorías"><option value="">Todas…</option>' + F.txForm.groupedCategoryOptions(r.preset.type, ch.categoryId) + '</select></div>' +
+      (offer ? '<label class="switch"><input type="checkbox" data-msg-always="' + id + '"' + (ch.always ? ' checked' : '') + '><span>' + esc(offer) + '</span></label>' : '') + '</div>';
+  }
   function row(r) {
-    const p = r.preset, it = r.item;
+    const p = r.preset, it = r.item, ch = choice(r);
     const sign = p.type === 'income' ? 1 : p.type === 'expense' || p.type === 'debt_payment' ? -1 : 0;
     const name = x => (x ? x.name : '');
     const from = name(St.get('accounts', p.accountId)), to = name(St.get('accounts', p.toAccountId));
-    const meta = [U.relativeDayLabel(p.date), from && to ? from + ' → ' + to : from || (to && '→ ' + to), name(St.get('categories', p.categoryId))].filter(Boolean).join(' · ');
+    const meta = [U.relativeDayLabel(p.date), from && to ? from + ' → ' + to : from || (to && '→ ' + to), r.unclear ? '' : name(St.get('categories', p.categoryId))].filter(Boolean).join(' · ');
     const btn = (act, label, cls) => '<button class="btn small ' + cls + '" data-msg-act="' + act + '" data-msg="' + esc(it.id) + '">' + label + '</button>';
     return '<div class="pending"><div><strong>' + esc(p.description || S.TX_TYPES[p.type].label) + '</strong><span class="muted">' + esc(meta) + '</span></div>' +
       '<span>' + (p.amount ? (sign ? ui.amt(sign * p.amount, { sign: true, colored: true }) : ui.amt(p.amount)) : '—') + '</span>' +
-      '<div class="msg-info"><span class="badge warn">' + esc(r.reason) + '</span><p class="msg-text">' + esc((it.source && !U.normalizeText(it.text).startsWith(U.normalizeText(it.source)) ? it.source + ': ' : '') + F.bankText.maskNumbers(it.text)) + '</p></div>' +
-      '<div class="pending-actions">' + (r.tx ? btn('save', 'Guardar', 'primary') + btn('edit', 'Editar', 'ghost') : btn('edit', 'Completar y guardar', 'primary')) + btn('discard', 'Descartar', 'ghost') + '</div></div>';
+      '<div class="msg-info"><span class="badge warn">' + esc(r.reason) + '</span>' + '<p class="msg-text">' + esc((it.source && !U.normalizeText(it.text).startsWith(U.normalizeText(it.source)) ? it.source + ': ' : '') + F.bankText.maskNumbers(it.text)) + '</p></div>' + categoryPicker(r, ch) +
+      '<div class="pending-actions">' + (ch.tx ? btn('save', 'Guardar', 'primary') + btn('edit', 'Editar', 'ghost') : btn('edit', 'Completar y guardar', 'primary')) + btn('discard', 'Descartar', 'ghost') + '</div></div>';
   }
   function blockHTML() {
     const list = F.inbox ? F.inbox.reviews() : [];
@@ -54,14 +72,18 @@
   async function act(name, id) {
     const box = F.inbox, r = box && box.reviews().find(x => x.item.id === id);
     if (!r) { ui.toast('Ese mensaje ya se procesó.'); refresh(); return; }
+    const ch = choice(r);
+    const always = categoryId => { if (r.merchant) F.rulesUI.remember({ name: r.merchant, type: r.preset.type, person: r.person, categoryId }).then(() => box.pump()); };
     if (name === 'save') {
-      if (!r.tx) return act('edit', id);
-      try { const tx = await box.save(r.item, r.tx); ui.toast(label(tx), { action: { label: 'Deshacer', fn: () => undo([tx]) } }); }
+      if (!ch.tx) return act('edit', id);
+      try { const tx = await box.save(r.item, ch.tx); picks.delete(id); ui.toast(label(tx), { action: { label: 'Deshacer', fn: () => undo([tx]) } }); if (r.unclear && ch.always) always(tx.categoryId); }
       catch (e) { ui.toast('No se pudo guardar: ' + e.message, { type: 'error' }); }
     } else if (name === 'edit') {
       box.hold.add(id);                      // que no se registre solo mientras la persona lo edita
       const m = F.txForm.open({
-        type: r.preset.type, preset: r.preset, title: 'Revisar mensaje',
+        type: r.preset.type, preset: Object.assign({}, r.preset, { categoryId: ch.categoryId, remember: ch.always }), title: 'Revisar mensaje',
+        remember: F.rulesUI.offer(r.merchant, r.person),
+        onSaved: (tx, o) => { picks.delete(id); if (o.remember && tx.type === r.preset.type) always(tx.categoryId); },
         save: tx => { if (!box.find(id)) throw new Error('ese mensaje ya se registró en otro dispositivo.'); return box.save(r.item, tx); }
       });
       const watch = setInterval(() => { if (!m.el.isConnected) { clearInterval(watch); box.hold.delete(id); box.pump(); } }, 500);
@@ -129,10 +151,11 @@
   }
   function init() {
     document.addEventListener('click', e => {
-      const t = e.target.closest('[data-msg-act],[data-msg-more],[data-msg-set],[data-msg-copy]');
+      const t = e.target.closest('[data-msg-act],[data-msg-cat],[data-msg-more],[data-msg-set],[data-msg-copy]');
       if (!t || !F.inbox) return;
       e.preventDefault();
-      if (t.dataset.msgAct) act(t.dataset.msgAct, t.dataset.msg);
+      if (t.dataset.msgCat) pick(t.dataset.msg, { categoryId: t.dataset.msgCat });
+      else if (t.dataset.msgAct) act(t.dataset.msgAct, t.dataset.msg);
       else if (t.hasAttribute('data-msg-more')) { expanded = !expanded; refresh(); }
       else if (t.dataset.msgSet) setting(t.dataset.msgSet, t);
       else {
@@ -140,7 +163,14 @@
         Promise.resolve().then(() => navigator.clipboard.writeText(src.textContent)).then(() => ui.toast('Copiado'), () => ui.toast('No se pudo copiar: selecciona el texto y cópialo a mano.', { type: 'error' }));
       }
     });
-    document.addEventListener('change', e => { if (e.target.matches('[data-msg-auto]') && F.inbox) F.inbox.setAuto(e.target.checked); });
+    const pick = (id, patch) => { picks.set(id, Object.assign({}, picks.get(id), patch)); refresh(); };
+    document.addEventListener('change', e => {
+      const t = e.target;
+      if (!F.inbox) return;
+      if (t.matches('[data-msg-auto]')) F.inbox.setAuto(t.checked);
+      else if (t.matches('[data-msg-cat-all]') && t.value) pick(t.dataset.msgCatAll, { categoryId: t.value });
+      else if (t.matches('[data-msg-always]')) pick(t.dataset.msgAlways, { always: t.checked });
+    });
     document.addEventListener('input', e => {
       if (!e.target.matches('[data-msg-bank]') || !F.inbox) return;
       bank = e.target.value.trim();
