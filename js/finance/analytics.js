@@ -331,10 +331,69 @@
     return out;
   }
 
+  // ---------------- Deudas del período ----------------
+  // La usan Informes y monthMargin: la fórmula vive solo aquí.
+  const between = (d, from, to) => !!d && d >= from && d <= to;
+
+  /** Recorre una tarjeta registrada como cuenta: su deuda es el saldo negativo. */
+  function cardWalk(db, card, from, to) {
+    const owed = b => Math.max(0, U.round2(-b));
+    const start = L.accountBalance(db, card.id, U.addDays(from, -1));
+    const w = { start: owed(start), registered: 0, added: 0, paid: 0, interest: 0, refunded: 0 };
+    let balance = start, pending = between(card.openedAt, from, to);
+    const register = () => { const before = owed(balance); balance += U.num(card.initialBalance); w.registered = owed(balance) - before; pending = false; };
+    for (const tx of txInRange(db, from, to)) {
+      if (pending && tx.date >= card.openedAt) register();
+      const delta = U.sum(L.accountEffects(tx, db).filter(e => e.accountId === card.id), e => e.delta);
+      if (!delta) continue;
+      const step = owed(balance + delta) - owed(balance);
+      balance += delta;
+      // Un ingreso directo en la tarjeta es una devolución: deshace compra, no es un abono tuyo.
+      if (step > 0) w.added += step;
+      else if (tx.type === 'income') { w.added += step; w.refunded -= step; }
+      else w.paid -= step;
+      if (tx.type === 'expense' && tx.categoryId === S.INTEREST_CATEGORY && U.normalizeText(tx.subcategory || '').startsWith('interes')) w.interest += tx.amount;
+    }
+    if (pending) register();
+    return w;
+  }
+
+  /**
+   * Lo que debes, deuda por deuda: saldo inicial + deuda nueva − abonos = saldo.
+   *  · Deudas: deuda nueva = desembolsos (Préstamo recibido); abonos = pagos sin intereses.
+   *  · Tarjetas registradas como cuenta: deuda nueva = compras y avances − devoluciones; abonos = lo que le pagas.
+   * El saldo que ya traía una deuda registrada en el período va en `opening`, nunca en deuda nueva.
+   */
+  function debtTable(db, from, to) {
+    const rows = [];
+    const add = (rec, kind, w, balance, extra) => {
+      const row = Object.assign({ id: rec.id, kind, name: rec.name, opening: U.round2(w.start + w.registered), registered: U.round2(w.registered), added: U.round2(w.added), paid: U.round2(w.paid), interest: U.round2(w.interest), refunded: U.round2(w.refunded || 0), balance, rate: null, payment: null, paymentIsMinimum: false }, extra);
+      // Pagos de más (el saldo no baja de 0) o pagos desde otra moneda: se avisa, no se fuerza.
+      row.gap = U.round2(row.balance - (row.opening + row.added - row.paid));
+      if (row.opening || row.added || row.paid || row.interest || row.balance) rows.push(row);
+    };
+    if (from <= to) {
+      const list = txInRange(db, from, to), base = U.getBaseCurrency();
+      const flows = txs => ({ added: U.sum(txs, t => (t.type === 'loan_received' ? t.amount : 0)), paid: U.sum(txs, t => (t.type === 'debt_payment' ? t.amount - L.interestOf(t) : 0)), interest: U.sum(txs, L.interestOf) });
+      for (const d of db.all('debts')) {
+        if (d.direction !== 'payable') continue;
+        const w = Object.assign({ start: L.debtBalanceAt(db, d, U.addDays(from, -1)), registered: between(d.startDate, from, to) ? U.num(d.openingBalance) : 0 }, flows(list.filter(t => t.debtId === d.id)));
+        const minimum = d.kind === 'revolving' && !d.archived ? L.revolvingPlan(db, d, to).minimum : 0;
+        add(d, 'debt', w, L.debtBalanceAt(db, d, to), { rate: d.interestRate === undefined || d.interestRate === '' ? null : d.interestRate, payment: Math.max(U.num(d.monthlyPayment), minimum) || null, paymentIsMinimum: minimum > U.num(d.monthlyPayment) });
+      }
+      for (const a of db.all('accounts')) if (a.type === 'credit_card' && a.currency === base) add(a, 'card', cardWalk(db, a, from, to), Math.max(0, U.round2(-L.accountBalance(db, a.id, to))));
+      const orphan = flows(list.filter(t => (t.type === 'loan_received' || t.type === 'debt_payment') && !db.get('debts', t.debtId)));
+      add({ id: null, name: 'Sin deuda asociada' }, 'orphan', Object.assign({ start: 0, registered: 0 }, orphan), 0);
+    }
+    rows.sort((a, b) => b.balance - a.balance || b.paid - a.paid);
+    const t = k => U.round2(U.sum(rows, r => r[k]));
+    return { rows, total: { opening: t('opening'), registered: t('registered'), added: t('added'), paid: t('paid'), interest: t('interest'), refunded: t('refunded'), balance: t('balance') } };
+  }
+
   // ---------------- Margen del mes ----------------
   /**
    * "¿Cuánto puedo gastar sin afectar mis objetivos?" — cálculo descriptivo:
-   *  Ingresos del mes − Gastos − Ahorro − Inversión − Abonos a capital
+   *  Ingresos del mes − Gastos − Ahorro − Inversión − Abonos a capital + Deuda nueva
    *  − Pagos programados pendientes del mes − Aportes pendientes a metas.
    */
   function monthMargin(db, key) {
@@ -359,10 +418,11 @@
       if (p.completed || !(g.monthlyContribution > 0)) continue;
       goalsPending += Math.max(0, g.monthlyContribution - p.contributedThisMonth - (scheduledToGoals.get(g.id) || 0));
     }
-    const committed = s.saving + s.investment + s.principalPaid;
+    const debts = debtTable(db, s.from, s.to).total;
+    const committed = s.saving + s.investment + debts.paid - debts.added;
     const margin = U.round2(s.income + scheduledIn - s.expense - committed - scheduledOut - goalsPending);
     return { key, income: s.income, scheduledIn: U.round2(scheduledIn), expense: s.expense, committed: U.round2(committed), saving: s.saving,
-      investment: s.investment, principalPaid: s.principalPaid, scheduled: U.round2(scheduledOut), goalsPending: U.round2(goalsPending), margin };
+      investment: s.investment, principalPaid: debts.paid, newDebt: debts.added, scheduled: U.round2(scheduledOut), goalsPending: U.round2(goalsPending), margin };
   }
 
   // ---------------- Vista anual ----------------
@@ -520,7 +580,7 @@
 
   F.analytics = {
     txInRange, filterTransactions, summarize, monthSummary, monthlySeries, averages, categoryList, expenseStats, incomeStats,
-    compare, categoryComparison, monthAnalysis, insights, monthMargin, yearSummary, projection, emergencyFund, health,
+    compare, categoryComparison, monthAnalysis, insights, debtTable, monthMargin, yearSummary, projection, emergencyFund, health,
     periodRange, previousRange, report, allTags, tagTotals, elapsedDays
   };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

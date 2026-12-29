@@ -69,13 +69,29 @@
   function coverageText(r) {
     const c = r.coverage;
     if (!c.count) return 'Sin movimientos en el período.';
-    return 'Movimientos del ' + U.dateLabel(c.first) + ' al ' + U.dateLabel(c.last) + ' · ' + c.monthsWithData + ' de ' + c.monthsTotal + (c.monthsTotal === 1 ? ' mes' : ' meses') + ' con datos · ' + nMov(c.count) + '.';
+    return nMov(c.count) + ' · ' + c.monthsWithData + ' de ' + c.monthsTotal + (c.monthsTotal === 1 ? ' mes' : ' meses') + ' con datos.';
+  }
+
+  const TIP_ROWS = 3, TIP_MAX = 10;
+  const ROUTE_LABEL = { cuentas: 'Ver mis cuentas', metas: 'Ir a metas' };
+  const categoryHref = (r, id) => '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(id);
+  /** Movimientos exactos de una recomendación o aviso: al tocar uno se abre ese movimiento. */
+  function tipMovements(r, t) {
+    const list = t.movements || [];
+    if (!list.length) return '';
+    // Sin categoría no hay filtro equivalente en Movimientos: se muestran todos aquí.
+    const shown = t.categoryId ? list.slice(0, TIP_MAX) : list;
+    const rows = l => l.map(x => vh.txRow(x.tx, { date: true }) + (Math.abs(x.amount) !== x.tx.amount ? '<p class="rep-extra">Por revisar: <b>' + ui.amt(Math.abs(x.amount)) + '</b></p>' : '')).join('');
+    const more = shown.slice(TIP_ROWS);
+    return '<div class="rep-tip-tx no-print"><p class="muted small">Toca un movimiento para abrirlo:</p><div class="tx-list">' + rows(shown.slice(0, TIP_ROWS)) + '</div>' +
+      (more.length ? fold('tip-' + t.id, 'Ver ' + more.length + ' más', '<div class="tx-list">' + rows(more) + '</div>') : '') +
+      (list.length > shown.length ? '<a class="link" href="' + esc(categoryHref(r, t.categoryId)) + '">Ver todos los de esta categoría</a>' : '') + '</div>';
   }
 
   function improve(r) {
-    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + '</li>').join('') + '</ul></div></div>' : '';
-    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' +
-      (t.route ? '<a class="link no-print" href="#/' + t.route + '">Abrir</a>' : '') + '</div></li>').join('') + '</ol>'
+    const notes = r.notes.length ? '<div class="rep-notes">' + ui.icon('info') + '<div><strong>Antes de decidir: datos por completar</strong><ul>' + r.notes.map(n => '<li>' + esc(n.text) + tipMovements(r, n) + '</li>').join('') + '</ul></div></div>' : '';
+    const list = r.recommendations.length ? '<ol class="tips">' + r.recommendations.map(t => '<li class="tip ' + t.level + '"><span class="tip-ico">' + ui.icon(t.level === 'tip' ? 'bolt' : 'alert') + '</span><div class="tip-body"><strong>' + esc(t.title) + '</strong><p>' + esc(t.text) + '</p><p><b>Qué hacer:</b> ' + esc(t.action) + '</p>' + tipMovements(r, t) +
+      (t.route ? '<a class="link no-print" href="#/' + t.route + '">' + (ROUTE_LABEL[t.route] || 'Abrir') + '</a>' : '') + '</div></li>').join('') + '</ol>'
       : '<p class="muted">' + (r.summary.count ? 'Ninguna regla encontró algo por corregir en este período.' : 'Registra movimientos para recibir recomendaciones.') + '</p>';
     return vh.section('Qué mejorar', notes + list, { sub: 'Ordenado por impacto en pesos.' });
   }
@@ -88,7 +104,8 @@
       (s.income ? '' : '<p class="muted small">Sin ingresos en el período no se pueden calcular porcentajes.</p>') +
       '<div class="rep-box">' + line('Flujo neto', ui.amt(s.net)) + line('Ahorro', ui.amt(-s.saving)) + line('Inversión', ui.amt(-s.investment)) +
       line('Dinero sin asignar', ui.amt(i.unassigned), 'Flujo neto − ahorro − inversión', 'total') +
-      line('Abonos a capital de deudas', ui.amt(-i.principalPaid), 'No son gasto: bajan lo que debes') +
+      line('Abonos a capital de deudas', ui.amt(-i.principalPaid), 'No son gasto: bajan lo que debes. Incluyen los pagos a tarjetas.') +
+      line('Deuda nueva del período', ui.amt(i.newDebt), 'Compras a crédito, avances y desembolsos, menos devoluciones. Se suma porque esas compras ya se restaron como gasto.') +
       line('Sin asignar después de deudas', ui.amt(i.unassignedAfterDebt, { colored: true }), '', 'total') + '</div>');
   }
 
@@ -115,6 +132,30 @@
       line('Patrimonio final', ui.amt(c.endNW, { colored: true }), 'al ' + esc(U.dateLabel(c.to)), 'total') + '</div>' + balance);
   }
 
+  function debts(r) {
+    const d = r.debts, t = d.total;
+    if (r.future) return '';
+    if (!d.rows.length) return vh.section('Deudas', '<p class="muted">Sin deudas en el período.</p>');
+    const cell = v => '<td>' + ui.amt(v) + '</td>', text = v => '<td>' + (v === null ? '<span class="muted">—</span>' : v) + '</td>';
+    const gaps = d.rows.filter(x => Math.abs(x.gap) > 0.01), overdraft = U.round2(r.reconciliation.end.cardDebt - U.sum(d.rows.filter(x => x.kind === 'card'), x => x.balance));
+    const notes = ['Saldo inicial + deuda nueva − abonos = saldo. Los saldos que ya traías al registrar una deuda están en el saldo inicial, no en deuda nueva.']
+      .concat(d.rows.some(x => x.kind === 'card') ? ['Las tarjetas registradas como cuenta no guardan tasa ni cuota. Sus intereses cargados ya están dentro de deuda nueva.'] : [],
+        t.refunded ? ['La deuda nueva ya descuenta ' + U.money(t.refunded) + ' de devoluciones en tarjetas.'] : [],
+        gaps.map(x => x.name + ' no cuadra por ' + U.money(Math.abs(x.gap)) + ': hay pagos mayores que el saldo, pagos desde otra moneda o movimientos sin deuda. Revisa la conciliación.'),
+        overdraft > 0.01 ? ['No incluye ' + U.money(overdraft) + ' de sobregiros en otras cuentas.'] : []);
+    return vh.section('Deudas', '<div class="rep-box table-wrap" tabindex="0" role="region" aria-label="Tabla de deudas"><table class="tbl rep-debts"><thead><tr><th>Deuda</th><th>Saldo inicial</th><th>Deuda nueva</th><th>Abonos</th><th>Intereses</th><th>' + (r.isCut ? 'Saldo actual' : 'Saldo al cierre') + '</th><th>Tasa EA</th><th>Cuota</th></tr></thead><tbody>' +
+      d.rows.map(x => '<tr><th>' + esc(x.name) + '</th>' + cell(x.opening) + cell(x.added) + cell(x.paid) + cell(x.interest) + cell(x.balance) + text(x.rate === null ? null : U.pct(x.rate, 1)) + text(x.payment === null ? null : ui.amt(x.payment) + (x.paymentIsMinimum ? ' <small class="muted">mín.</small>' : '')) + '</tr>').join('') +
+      '</tbody><tfoot><tr><th>Total</th>' + cell(t.opening) + cell(t.added) + cell(t.paid) + cell(t.interest) + cell(t.balance) + '<td></td><td></td></tr></tfoot></table></div>' +
+      notes.map(n => '<p class="muted small">' + esc(n) + '</p>').join(''));
+  }
+
+  function coverage(r) {
+    const c = r.coverage;
+    if (!c.count) return '';
+    return vh.section('Cobertura de los datos', '<div class="rep-box">' + line('Primera fecha con movimientos', esc(U.dateLabel(c.first))) + line('Última fecha con movimientos', esc(U.dateLabel(c.last))) +
+      line('Meses con datos', c.monthsWithData + ' de ' + c.monthsTotal, c.missing.length ? 'Sin datos: ' + esc(c.missing.map(k => U.monthLabel(k, true)).join(', ')) : '') + '</div>');
+  }
+
   function evolution(r) {
     const m = r.months, a = m.average;
     if (!m.withData) return '';
@@ -138,7 +179,7 @@
     const o = r.others;
     if (!o.count) return '';
     const n = F.report.THRESHOLDS.othersTop;
-    const href = '#/movimientos?period=custom&from=' + r.from + '&to=' + r.cut + '&categoryId=' + encodeURIComponent(o.categoryId);
+    const href = categoryHref(r, o.categoryId);
     return vh.section('Qué hay en «' + o.name + '»', '<div class="rep-box">' + txRows(o.list.slice(0, n)) + '</div>' + (o.count > n ? '<p class="no-print"><a class="link" href="' + esc(href) + '">Ver los ' + o.count + '</a></p>' : ''),
       { sub: ui.amt(o.amount) + ' en ' + nMov(o.count) + ' (' + U.pct(o.share, 1) + ' del gasto)' + (o.count > n ? '; se muestran los ' + n + ' más grandes' : '') + '. <span class="no-print">Toca uno para cambiarle la categoría.</span>' });
   }
@@ -159,19 +200,22 @@
     const partial = r.isCut && !r.future ? ' El período no ha terminado: las cifras van hasta hoy' + (r.comparable ? ' y se comparan con el período anterior completo.' : '.') : '';
     return '<article class="report"><header class="rep-head"><h2>Informe · ' + esc(label) + '</h2><p>' + esc(U.dateLabel(r.from)) + ' al ' + esc(U.dateLabel(r.future ? r.to : r.cut)) + ' · Generado el ' + esc(U.dateLabel(U.today())) + '</p>' +
       '<p>' + esc(coverageText(r)) + esc(partial) + '</p>' + (r.hasPrev ? '' : '<p><b>Sin datos de ' + esc(r.prevLabel) + ' para comparar.</b></p>') + '</header>' +
-      headline(r) + improve(r) + indicators(r) + reconciliation(r) + evolution(r) +
+      headline(r) + improve(r) + indicators(r) + reconciliation(r) + debts(r) + evolution(r) +
       '<div class="rep-cols">' + breakdown('restExpense', 'Gastos por categoría', r.expenseRows, r.summary.expense, ['categoría', 'categorías'], 'Sin gastos en el período.') +
       breakdown('restIncome', 'Fuentes de ingreso', r.incomeRows, r.summary.income, ['fuente', 'fuentes'], 'Sin ingresos en el período.') + '</div>' +
-      others(r) + tags(r) + scheduledBlock(r) + '</article>';
+      others(r) + tags(r) + scheduledBlock(r) + coverage(r) + '</article>';
   }
 
   function summaryCSV(r, label) {
     const s = r.summary, i = r.indicators, c = r.reconciliation;
     const n = v => (typeof v === 'number' ? String(U.round2(v)).replace('.', ',') : v === null || v === undefined ? '' : v);
-    const rows = [['Desde', r.from], ['Hasta', r.cut], ['Ingresos', s.income], ['Gastos', s.expense], ['Flujo neto', s.net], ['Ahorro', s.saving], ['Inversión', s.investment],
-      ['Margen disponible %', i.marginPct], ['Tasa de ahorro %', i.savingsPct], ['Dinero sin asignar', i.unassigned], ['Abonos a capital', i.principalPaid], ['Sin asignar después de deudas', i.unassignedAfterDebt]]
+    const v = r.coverage, d = r.debts, t = d.total;
+    const rows = [['Desde', r.from], ['Hasta', r.cut], ['Primera fecha con movimientos', v.first], ['Última fecha con movimientos', v.last], ['Meses con datos', v.monthsWithData], ['Meses del período', v.monthsTotal], ['Ingresos', s.income], ['Gastos', s.expense], ['Flujo neto', s.net], ['Ahorro', s.saving], ['Inversión', s.investment],
+      ['Margen disponible %', i.marginPct], ['Tasa de ahorro %', i.savingsPct], ['Dinero sin asignar', i.unassigned], ['Abonos a capital', i.principalPaid], ['Deuda nueva del período', i.newDebt], ['Sin asignar después de deudas', i.unassignedAfterDebt]]
       .concat(c ? [['Patrimonio inicial', c.startNW], ['Saldos iniciales y ajustes', c.opening.amount], ['Valorización', c.valuation.amount], ['Pagos mayores que la deuda', c.overpaid.amount], ['Retiros mayores que la inversión', c.overdrawn.amount],
         ['Operaciones entre monedas', c.foreign.amount], ['Diferencia sin explicar', c.unexplained], ['Patrimonio final', c.endNW]] : [])
+      .concat(d.rows.length ? [[], ['Deuda', 'Saldo inicial', 'Deuda nueva', 'Abonos', 'Intereses', r.isCut ? 'Saldo actual' : 'Saldo al cierre', 'Tasa EA %', 'Cuota']] : [],
+        d.rows.map(x => [x.name, x.opening, x.added, x.paid, x.interest, x.balance, x.rate, x.payment]), d.rows.length ? [['Total deudas', t.opening, t.added, t.paid, t.interest, t.balance]] : [])
       .concat([[], ['Categoría de gasto', 'Valor', '% del total']], r.categories.map(x => [x.name, x.amount, x.share]), [[], ['Fuente de ingreso', 'Valor', '% del total']], r.incomeCategories.map(x => [x.name, x.amount, x.share]));
     return F.io.toCSV(['Período', label], rows.map(x => x.map(n)));
   }

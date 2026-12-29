@@ -131,6 +131,85 @@ eq(year({ transactions: [inc(1000, '2026-02-01'), exp(80, '2026-02-02', { catego
 r = year({ transactions: [exp(100, '2026-02-04'), exp(100, '2026-03-04'), exp(50, '2025-02-04')] });
 ok(!r.comparable && r.notes.some(n => n.id === 'partialPrev') && !ids(r).some(i => i.startsWith('category:')), 'período anterior con menos meses: avisa y no recomienda por categoría');
 
+// ---------- Cada recomendación lleva a sus movimientos exactos ----------
+const tipOf = (x, id) => x.recommendations.find(t => t.id === id), txIds = t => t.movements.map(m => m.tx.id);
+r = year({ transactions: [inc(1000, '2026-02-01'), exp(20, '2026-02-02', { categoryId: 'cat_otros' }), exp(80, '2026-02-03', { categoryId: 'cat_otros' }), exp(40, '2026-02-04'), exp(60, '2026-02-05', { categoryId: 'cat_ahorro' }),
+  exp(70, '2026-02-06', { categoryId: 'cat_inversiones' }), exp(60, '2026-02-07'), exp(50, '2025-02-04'), exp(999, '2026-10-20')] });
+eq(txIds(tipOf(r, 'others')), ['t2', 't1'], 'Otros: sus movimientos, el mayor primero');
+eq(txIds(tipOf(r, 'savingAsExpense')), ['t5', 't4'], 'ahorro como gasto: los de ambas categorías');
+eq([txIds(tipOf(r, 'category:cat_alimentacion')), tipOf(r, 'category:cat_alimentacion').categoryId], [['t6', 't3'], 'cat_alimentacion'], 'categoría que subió: solo los del período, sin anteriores ni programados');
+eq([txIds(tipOf(r, 'savings')), tipOf(r, 'savings').route], [[], 'metas'], 'subir el ahorro no tiene un movimiento concreto: va a metas');
+r = year({ transactions: [inc(10, '2026-02-01'), exp(30, '2026-02-02', { categoryId: 'no-existe' })] });
+eq(txIds(tipOf(r, 'deficit')), ['t1'], 'déficit: movimientos de la mayor categoría, también sin categoría válida');
+r = year({ transactions: [exp(250, '2026-02-02', { accountId: 'BORRADA' })] });
+eq([txIds(tipOf(r, 'unexplained')), tipOf(r, 'unexplained').route], [['t0'], null], 'diferencia sin explicar: lleva al movimiento');
+r = year({ accounts: [acc('A', 1000)], debts: [debt(300, { interestRate: 20 })], transactions: [{ type: 'debt_payment', amount: 500, date: '2026-03-01', debtId: 'D' }] });
+eq([txIds(tipOf(r, 'anomalies')), r.notes.find(n => n.id === 'noInterest').movements.map(m => m.tx.id)], [['t0'], ['t0']], 'pago de más y aviso sin intereses: llevan al pago');
+
+// ---------- Deuda nueva: una compra a crédito se resta una sola vez ----------
+const card = o => acc('T', 0, Object.assign({ name: 'Tarjeta ficticia', type: 'credit_card' }, o));
+const after = x => [x.indicators.unassigned, x.indicators.principalPaid, x.indicators.newDebt, x.indicators.unassignedAfterDebt];
+const bank = t => { const d = make(t); return [X.build(d, YEAR), L.accountBalance(d, 'A', '2026-10-15')]; };
+const loan = (amount, date, o) => Object.assign({ type: 'loan_received', amount, date, debtId: 'D' }, o);
+const pay = (amount, date, o) => Object.assign({ type: 'debt_payment', amount, date, debtId: 'D' }, o);
+let cash;
+[r, cash] = bank({ debts: [debt(0)], transactions: [inc(1000, '2026-02-01'), loan(100, '2026-02-02'), exp(100, '2026-02-02'), pay(100, '2026-03-01')] });
+eq([after(r), cash], [[900, 100, 100, 900], 900], 'compra a crédito (deuda) pagada en el período: resta una sola vez');
+[r, cash] = bank({ accounts: [acc('A', 0), card()], transactions: [inc(1000, '2026-02-01'), exp(100, '2026-02-02', { accountId: 'T' }), { type: 'transfer', amount: 100, date: '2026-03-01', toAccountId: 'T' }] });
+eq([after(r), cash], [[900, 100, 100, 900], 900], 'compra con tarjeta-cuenta pagada en el período: resta una sola vez');
+[r, cash] = bank({ accounts: [acc('A', 0), card()], transactions: [inc(1000, '2026-02-01'), exp(100, '2026-02-02', { accountId: 'T' })] });
+eq([after(r), cash], [[900, 0, 100, 1000], 1000], 'compra con tarjeta sin pagar: el dinero sigue en la cuenta');
+[r, cash] = bank({ accounts: [acc('A', 0), card({ initialBalance: -400, openedAt: '2026-02-01' })], debts: [debt(300)], transactions: [inc(1000, '2026-02-01'), pay(60, '2026-03-01', { interestAmount: 10 }), { type: 'transfer', amount: 150, date: '2026-03-01', toAccountId: 'T' }] });
+eq([after(r), cash, r.debts.total.opening, r.debts.total.registered], [[990, 200, 0, 790], 790, 700, 700], 'los saldos iniciales no son deuda nueva');
+eq(r.debts.rows.map(x => [x.kind, x.opening, x.added, x.paid, x.interest, x.balance, x.gap]), [['card', 400, 0, 150, 0, 250, 0], ['debt', 300, 0, 50, 10, 250, 0]], 'tabla de deudas: cada fila cuadra');
+r = year({ accounts: [acc('A', 0), card()], transactions: [inc(1000, '2026-02-01'), exp(500, '2026-02-02', { accountId: 'T' }), { type: 'transfer', amount: 500, date: '2026-03-01', toAccountId: 'T' }] });
+ok(r.indicators.debtReduction === 0 && tipOf(r, 'savings').impact === 100, 'pagar compras del mismo período no cuenta como ahorro');
+r = year({ accounts: [acc('A', 0), card()], transactions: [{ type: 'transfer', amount: 150, date: '2026-02-01', toAccountId: 'T' }, exp(100, '2026-02-02', { accountId: 'T' })] });
+eq([r.debts.rows.length, r.indicators.newDebt], [0, 0], 'comprar con saldo a favor de la tarjeta no crea deuda');
+r = year({ debts: [debt(300, { interestRate: 24, monthlyPayment: 50 })], transactions: [pay(500, '2026-03-01'), loan(70, '2026-10-20')] });
+eq(r.debts.rows.map(x => [x.balance, x.gap, x.rate, x.payment, x.added]), [[0, 200, 24, 50, 0]], 'pago de más visible, tasa y cuota; lo programado no cuenta');
+r = year({ debts: [debt(300, { kind: 'credit_card' }), debt(80, { id: 'R', direction: 'receivable' })], transactions: [exp(100, '2026-02-02', { paymentMethod: 'Tarjeta de crédito' }), pay(100, '2026-03-01')] });
+eq([r.notes.find(n => n.id === 'cardFromBank').movements.map(m => m.tx.id), r.debts.rows.map(x => x.id)], [['t0'], ['D']], 'avisa compra con tarjeta descontada del banco; lo que te deben no es deuda');
+
+// ---------- El margen del mes (página Mes) coincide con Informes ----------
+const FEB = { from: '2026-02-01', to: '2026-02-28', prevFrom: '2026-01-01', prevTo: '2026-01-31' };
+/** Mismo mes en ambos lados: [margen, sin asignar después de deudas, saldo del banco]. */
+const both = t => { const d = make(t), x = X.build(d, FEB); return [A.monthMargin(d, '2026-02').margin, x.indicators.unassignedAfterDebt, L.accountBalance(d, 'A', FEB.to), x]; };
+const withCard = tx => ({ accounts: [acc('A', 0), card()], transactions: [inc(1000, '2026-02-01')].concat(tx) });
+const buy = (amount, date) => exp(amount, date, { accountId: 'T' });
+const toCard = (amount, date) => ({ type: 'transfer', amount, date, toAccountId: 'T' });
+let m = both(withCard([buy(100, '2026-02-02'), toCard(100, '2026-02-20')]));
+eq(m.slice(0, 3), [900, 900, 900], 'margen = Informes: tarjeta como cuenta');
+m = both({ debts: [debt(0)], transactions: [inc(1000, '2026-02-01'), loan(100, '2026-02-02'), exp(100, '2026-02-02'), pay(100, '2026-02-20')] });
+eq(m.slice(0, 3), [900, 900, 900], 'margen = Informes: deuda con desembolso, compra y pago');
+m = both({ debts: [debt(300)], transactions: [inc(1000, '2026-02-01'), exp(100, '2026-02-02', { paymentMethod: 'Tarjeta de crédito' }), pay(100, '2026-02-20')] });
+eq(m.slice(0, 3), [800, 800, 800], 'margen = Informes: sin desembolso registrado');
+
+// ---------- Avance en efectivo y devolución ----------
+const flows = x => { const w = x.debts.rows[0]; return [w.added, w.paid, w.balance, w.gap]; };
+m = both(withCard([{ type: 'transfer', amount: 200, date: '2026-02-05', accountId: 'T', toAccountId: 'A' }]));
+eq([m.slice(0, 3), flows(m[3])], [[1200, 1200, 1200], [200, 0, 200, 0]], 'avance desde tarjeta: es deuda nueva');
+m = both(withCard([buy(100, '2026-02-02'), inc(40, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m.slice(0, 3), flows(m[3]), m[3].debts.total.refunded], [[1000, 1000, 1000], [60, 0, 60, 0], 40], 'devolución: baja la deuda nueva y no es abono');
+m = both(withCard([buy(100, '2026-01-20'), inc(100, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m.slice(0, 3), flows(m[3])], [[1000, 1000, 1000], [-100, 0, 0, 0]], 'devolución de una compra de otro mes: deuda nueva negativa, sin abono');
+m = both(withCard([buy(100, '2026-02-02'), toCard(100, '2026-02-05'), inc(100, '2026-02-10', { accountId: 'T', categoryId: 'cat_otros_ing' })]));
+eq([m[0] === m[1], flows(m[3])], [true, [100, 100, 0, 0]], 'devolución después de pagar: queda como saldo a favor');
+
+// ---------- Cupo diario: la misma compra a crédito se resta una sola vez ----------
+const OCT = '2026-10-0';
+/** Cupo de un mes con ingreso de 1.000: (1.000 − lo que ya se comprometió) ÷ 17 días que quedan. */
+const quota = (tx, o) => F.advisor.monthClose(make(Object.assign({ accounts: [acc('A', 0), card()], debts: [debt(0)], transactions: [inc(1000, OCT + '1')].concat(tx) }, o))).dailyAllowance;
+const daily = v => U.round2(v / 17), none = { nature: 'fixed' }; // gasto fijo: sin ritmo variable que proyectar
+eq(quota([exp(100, OCT + '2', Object.assign({ accountId: 'T' }, none)), toCard(100, OCT + '5')]), daily(900), 'cupo: tarjeta como cuenta, compra y pago');
+eq(quota([loan(100, OCT + '2'), exp(100, OCT + '2', none), pay(100, OCT + '5')]), daily(900), 'cupo: deuda con desembolso, compra y pago');
+eq(quota([exp(100, OCT + '2', none), pay(100, OCT + '5')], { debts: [debt(300)] }), daily(800), 'cupo: sin desembolso registrado');
+eq(quota([exp(100, OCT + '2', Object.assign({ accountId: 'T' }, none))]), daily(900), 'cupo: la compra con tarjeta sin pagar sí lo baja');
+eq([quota([loan(500, OCT + '2')]), quota([{ type: 'transfer', amount: 200, date: OCT + '5', accountId: 'T', toAccountId: 'A' }])], [daily(1000), daily(1000)], 'cupo: ni un préstamo ni un avance lo suben');
+eq(quota([toCard(150, OCT + '5')], { accounts: [acc('A', 0), card({ initialBalance: -400 })] }), daily(850), 'cupo: pagar deuda anterior de la tarjeta lo baja');
+eq(quota([exp(100, '2026-09-20', { accountId: 'T' }), inc(100, OCT + '6', { accountId: 'T', categoryId: 'cat_otros_ing' })], {}) <= daily(1000), true, 'cupo: una devolución de otro mes no lo sube');
+eq(quota([loan(100, OCT + '2'), exp(100, OCT + '2', none)], { recurring: [{ id: 'r', name: 'Pago ficticio', type: 'debt_payment', amount: 100, accountId: 'A', debtId: 'D', frequency: 'monthly', nextDate: '2026-10-20', startDate: '2026-10-20', anchorDay: 20, active: true }] }), daily(900), 'cupo: el pago programado de esa compra tampoco se resta dos veces');
+
 // ---------- Exportación ----------
 const db = make({ transactions: [inc(1000, '2026-02-01', { description: 'Nómina; ficticia' })] });
 const csv = IO.parseCSV(IO.transactionsCSV(db, A.filterTransactions(db, { from: '2026-01-01', to: '2026-12-31' }).reverse())).rows;
@@ -146,6 +225,10 @@ ok(['fecha', 'tipo', 'categoria', 'cuenta', 'descripcion', 'valor'].every(h => c
     const x = X.build(St, { from: U.monthStart(k), to: U.monthEnd(k), prevFrom: U.monthStart(U.addMonthKey(k, -1)), prevTo: U.monthEnd(U.addMonthKey(k, -1)) });
     months++;
     ok(Math.abs(x.reconciliation.unexplained) < 0.01, 'demo ' + k + ': concilia', x.reconciliation.unexplained);
+    const overdraft = U.sum(St.all('accounts').filter(a => a.type !== 'credit_card' && a.currency === 'COP'), a => Math.max(0, -L.accountBalance(St, a.id, x.cut)));
+    ok(x.debts.rows.every(d => Math.abs(d.gap) < 0.01) && Math.abs(x.debts.total.balance - x.reconciliation.end.debts + overdraft - x.reconciliation.end.cardDebt) < 0.01, 'demo ' + k + ': la tabla de deudas cuadra con el patrimonio', x.debts);
+    const mm = A.monthMargin(St, k);
+    if (k < U.currentMonthKey()) ok(Math.abs(mm.margin - mm.scheduledIn + mm.scheduled + mm.goalsPending - x.indicators.unassignedAfterDebt) < 0.01, 'demo ' + k + ': margen del mes = Informes (sin programados ni metas)', mm);
     ok(full(x.expenseRows) === x.summary.expense && full(x.incomeRows) === x.summary.income, 'demo ' + k + ': categorías y fuentes completas');
   }
   ok(months > 6, 'demo cubre varios meses', months);

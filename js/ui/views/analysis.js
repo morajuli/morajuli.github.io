@@ -93,7 +93,7 @@
       mrow('Ingresos registrados', c.income) + (mc.scheduled.income ? mrow('+ Ingresos programados', mc.scheduled.income) : '') + (mc.incomeEstimated ? mrow('+ Ingreso estimado (promedio 3 meses)', mc.incomeGap) : '') +
       mrow('− Gastos registrados', c.expense) + (mc.fixedPending ? mrow('− Gastos fijos pendientes', mc.fixedPending) : '') + (mc.otherScheduled ? mrow('− Otros gastos programados', mc.otherScheduled) : '') +
       (mc.isCur ? mrow('− Gasto variable restante (' + esc(U.money(mc.varDaily)) + '/día × ' + (mc.daysInMonth - mc.days) + ' días)', U.round2(mc.varDaily * (mc.daysInMonth - mc.days))) : '') +
-      mrow('= Cierre', mc.projNet, 'total') + '<p class="foot-note">Margen tras ahorro, inversión, abonos y aportes a metas pendientes: <b>' + esc(U.money(margin.margin)) + '</b>.</p></div></details>');
+      mrow('= Cierre', mc.projNet, 'total') + '<p class="foot-note">Margen tras ahorro, inversión, abonos a deudas (sumando la deuda nueva), pagos programados y aportes a metas pendientes: <b>' + esc(U.money(margin.margin)) + '</b>.</p></div></details>');
 
     el.innerHTML = '<div class="page analysis">' + head + close + stats +
       '<div class="dash-grid"><div class="col">' + pace + catSec + rule + '</div><div class="col">' + health + advice + detail + '</div></div>' +
