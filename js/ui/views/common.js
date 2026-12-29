@@ -76,7 +76,7 @@
     const amount = sign === 0 ? '<span class="amt neutral">' + esc(U.money(tx.amount, { currency: cur })) + '</span>' : ui.amt(sign * tx.amount, { sign: true, colored: true, currency: cur });
     const tags = (tx.tags || []).length ? '<span class="tags">' + tx.tags.map(x => '#' + esc(x)).join(' ') + '</span>' : '';
     const future = tx.date > U.today() ? '<span class="badge">Programado</span>' : '';
-    const flags = (tx.recurringId ? ui.icon('repeat', 'tiny') : '') + (tx.isDemo ? '<span class="badge muted">demo</span>' : '');
+    const flags = (tx.recurringId ? ui.icon('repeat', 'tiny') : '') + (tx.origin === 'message' ? '<span class="badge muted">mensaje</span>' : '') + (tx.isDemo ? '<span class="badge muted">demo</span>' : '');
     const interest = tx.type === 'debt_payment' && tx.interestAmount > 0 ? '<span class="tags">incluye ' + esc(U.money(tx.interestAmount)) + ' de intereses</span>' : '';
     return '<button class="tx-row" data-edit-tx="' + esc(tx.id) + '">' +
       '<span class="tx-ico t-' + t.color + '"' + (color ? ' style="--c:' + esc(color) + '"' : '') + '>' + ui.icon(TYPE_ICON[tx.type]) + '</span>' +

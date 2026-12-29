@@ -117,7 +117,7 @@
         if (cloudEmpty) {
           const data = Object.assign({}, v.data);
           const incoming = (data.settings || []).find(s => s.id === 'main');
-          data.settings = [Object.assign({}, St.settings(), incoming || {}, { id: 'main', privacyNoticeSeen: true })];
+          data.settings = [Object.assign({}, St.settings(), incoming || {}, { id: 'main', privacyNoticeSeen: true }), ...(data.settings || []).filter(F.categorize.isRule)];
           await St.replaceAll(data);
           ui.toast('Datos subidos a tu cuenta.');
         } else {

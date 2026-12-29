@@ -1048,3 +1048,24 @@ body.auth-mode #view { padding-bottom: env(safe-area-inset-bottom); }
 @media (min-width: 700px) { .modal.stmt-sheet { width: min(860px, 100%); } }
 
 [hidden] { display: none !important; }
+
+/* Bandeja de mensajes del banco */
+[data-inbox-block]:empty { display: none; }
+.msg-info { grid-column: 1 / -1; min-width: 0; }
+.msg-info .badge { white-space: normal; border-radius: 10px; }
+.msg-text { margin: 6px 0 2px; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.msg-state { font-size: .9rem; }
+.copy-row { margin: 12px 0; }
+.copy-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.copy-row code { display: block; padding: 10px 12px; max-height: 130px; overflow: auto; overflow-wrap: anywhere; user-select: all; }
+
+/* Reglas de categorías */
+.msg-cats { grid-column: 1 / -1; min-width: 0; margin: 4px 0; }
+.rule-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.rule-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+.rule-list li:last-child { border-bottom: 0; }
+.rule-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rule-name small, .past-row small { display: block; }
+.past-list { max-height: 50vh; overflow: auto; }
+.past-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+.past-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }

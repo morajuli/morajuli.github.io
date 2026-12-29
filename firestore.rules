@@ -4,6 +4,9 @@ rules_version = '2';
 // Cada persona solo puede leer y escribir sus propios datos:
 //   users/{uid}/data/{colección}
 //   users/{uid}/tx/{AAAA-MM}
+// Bandeja de mensajes del banco (la llena MacroDroid, sin sesión):
+//   inboxKeys/{clave}             { uid, active }
+//   inboxKeys/{clave}/items/{id}  { text, source, receivedAt }
 // Todo lo demás queda bloqueado.
 //
 // Publícalas en: Firebase Console → Firestore Database → Reglas → pegar → Publicar.
@@ -27,6 +30,47 @@ service cloud.firestore {
 
     match /users/{uid}/{document=**} {
       allow read, write: if isOwner(uid);
+    }
+
+    // ---- Bandeja de mensajes ----
+    // La clave es secreta: quien la tenga solo puede AGREGAR mensajes, nunca leerlos.
+    function validKey(key) {
+      return key.matches('^[A-Za-z0-9_-]{32,128}$');
+    }
+
+    match /inboxKeys/{key} {
+      allow get: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create: if request.auth != null && validKey(key)
+        && request.resource.data.keys().hasAll(['uid', 'active'])
+        && request.resource.data.keys().hasOnly(['uid', 'active'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.active == true;
+      // Único cambio posible: desactivarla. Así los mensajes pendientes conservan su dueño.
+      allow update: if request.auth != null && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active == false;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+
+      match /items/{id} {
+        function keyDoc() {
+          return get(/databases/$(database)/documents/inboxKeys/$(key)).data;
+        }
+        allow read: if request.auth != null && keyDoc().uid == request.auth.uid;
+        // resource != null: un mensaje ya procesado no se puede borrar otra vez. Si dos dispositivos
+        // lo registran a la vez, el lote del segundo falla completo.
+        allow delete: if request.auth != null && resource != null && keyDoc().uid == request.auth.uid;
+        // Los campos se revisan antes de leer la clave, para no gastar lecturas en basura.
+        allow create: if validKey(key) && id.matches('^[A-Za-z0-9_-]{1,64}$')
+          && request.resource.data.keys().hasAll(['text', 'source', 'receivedAt'])
+          && request.resource.data.keys().hasOnly(['text', 'source', 'receivedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 600
+          && request.resource.data.source is string && request.resource.data.source.size() <= 100
+          && request.resource.data.receivedAt == request.time
+          && exists(/databases/$(database)/documents/inboxKeys/$(key))
+          && keyDoc().active == true;
+        // Sin "allow update": nadie puede modificar un mensaje.
+      }
     }
 
     match /{document=**} {

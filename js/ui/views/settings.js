@@ -82,7 +82,7 @@
       const data = Object.assign({}, v.data);
       const keepSettings = St.settings();
       const incomingSettings = (data.settings || []).find(s => s.id === 'main');
-      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true })];
+      data.settings = [Object.assign({}, keepSettings, incomingSettings || {}, { id: 'main', privacyNoticeSeen: true }), ...(data.settings || []).filter(F.categorize.isRule)];
       try { await St.replaceAll(data); m.close(); ui.toast('Datos reemplazados correctamente.'); if (opts.onApplied) opts.onApplied('replace'); }
       catch (e) { ui.toast('No se pudo importar: ' + e.message + '. Tus datos no cambiaron.', { type: 'error', timeout: 8000 }); }
     });
@@ -231,7 +231,7 @@
     const counts = S.STORES.filter(s => s !== 'settings').map(s => [s, St.all(s).length]);
     const names = { accounts: 'Cuentas', categories: 'Categorías', transactions: 'Movimientos', recurring: 'Recurrentes', budgets: 'Presupuestos', goals: 'Metas', investments: 'Inversiones', debts: 'Deudas', assets: 'Otros activos' };
     el.innerHTML = '<div class="page">' + vh.pageHead('Datos y ajustes', '') +
-      '<section class="card privacy">' + ui.icon('lock') + '<div><h2>Privacidad</h2>' + (St.adapter.kind === 'firestore' ? '<p>Tus datos se guardan en <b>tu cuenta</b> (tu proyecto de Firebase en Google) y solo tu usuario puede leerlos. Este dispositivo guarda una copia para usar la app sin conexión. No hay analítica ni publicidad.</p></div></section>' : '<p>Tus datos se almacenan <b>solo en este dispositivo</b>, dentro del navegador (IndexedDB). La aplicación no tiene servidor propio, no usa analítica ni publicidad y funciona sin conexión. Solo si <b>tú</b> conectas Google Drive, envía una copia a tu propia cuenta de Google.</p><p class="muted small">Si borras los datos del navegador, cambias de equipo o usas modo incógnito, los datos no estarán. Por eso es importante exportar respaldos.</p></div></section>') +
+      '<section class="card privacy">' + ui.icon('lock') + '<div><h2>Privacidad</h2>' + (St.adapter.kind === 'firestore' ? '<p>Tus datos se guardan en <b>tu cuenta</b> (tu proyecto de Firebase en Google) y solo tu usuario puede leerlos. Este dispositivo guarda una copia para usar la app sin conexión. Si activas <b>Mensajes automáticos</b>, los mensajes que envíes desde MacroDroid también pasan por tu cuenta. No hay analítica ni publicidad.</p></div></section>' : '<p>Tus datos se almacenan <b>solo en este dispositivo</b>, dentro del navegador (IndexedDB). La aplicación no tiene servidor propio, no usa analítica ni publicidad y funciona sin conexión. Solo si <b>tú</b> conectas Google Drive, envía una copia a tu propia cuenta de Google.</p><p class="muted small">Si borras los datos del navegador, cambias de equipo o usas modo incógnito, los datos no estarán. Por eso es importante exportar respaldos.</p></div></section>') +
       (F.account ? F.account.card() : '') +
       '<div class="grid-2">' +
       vh.card('Copias de seguridad', '<p>Exporta un archivo <code>financial-backup-AAAA-MM-DD.json</code> con todos tus datos y guárdalo en un lugar seguro (nube personal, USB).</p>' +
@@ -250,10 +250,11 @@
         '<label class="field"><span class="lbl">Apariencia</span><select data-set="theme">' + ui.options({ auto: 'Automática (según el sistema)', light: 'Clara', dark: 'Oscura' }, st.theme || 'auto') + '</select></label>') +
       vh.card('Datos de ejemplo', '<p>Carga 12 meses de información ficticia para explorar gráficos, análisis y filtros. Se marcan como «demo» y se pueden eliminar sin afectar tus datos reales.</p><div class="btn-row">' +
         (St.hasDemo() ? '<button class="btn danger" data-act="remove-demo">Eliminar datos de ejemplo</button>' : '<button class="btn" data-act="load-demo">Cargar datos de ejemplo</button>') + '</div>') + '</div>' +
+      F.inboxUI.card() + F.rulesUI.card() +
       androidCard() +
       '<div class="grid-2">' + vh.card('Almacenamiento', '<div data-storage><p class="muted">Consultando…</p></div><table class="tbl compact"><tbody>' + counts.map(([k, n]) => '<tr><th>' + names[k] + '</th><td>' + U.plainNumber(n) + '</td></tr>').join('') + '</tbody></table>') +
       vh.card('Zona de cuidado', '<p>' + (St.adapter.kind === 'firestore' ? 'Elimina todos los datos de <b>tu cuenta</b> (en todos tus dispositivos).' : 'Elimina todos los datos de este navegador.') + ' Se descargará un respaldo antes de borrar.</p><button class="btn danger" data-wipe>Borrar todos los datos</button>', { cls: 'danger-zone' }) + '</div>' +
-      '<p class="muted small center">Finanzas personales · formato de datos v' + S.SCHEMA_VERSION + ' · todo funciona localmente</p></div>';
+      '<p class="muted small center">Finanzas personales · formato de datos v' + S.SCHEMA_VERSION + '' + (St.adapter.kind === 'firestore' ? '' : ' · todo funciona localmente') + '</p></div>';
     el.querySelectorAll('[data-set]').forEach(s => s.addEventListener('change', async () => {
       await St.saveSettings({ [s.dataset.set]: s.value });
       if (s.dataset.set === 'theme') F.app.applyTheme();
@@ -273,6 +274,7 @@
       catch (_) { ui.toast('No se pudo copiar: selecciona el enlace y cópialo a mano.', { type: 'error' }); }
     });
     bindDrive(el);
+    F.rulesUI.bind(el);
     if (F.account) F.account.bind(el);
     const info = await St.adapter.estimate();
     const host = el.querySelector('[data-storage]');
@@ -294,10 +296,10 @@
       '<li><strong>Atajos del ícono:</strong> instala la app y mantén presionado su ícono para elegir Gasto, Ingreso, Transferir o Desde SMS.</li>' +
       '<li><strong>Compartir un mensaje:</strong> en un SMS o notificación de tu banco o billetera, toca <b>Compartir</b> y elige <b>Finanzas</b>. La app lee el valor, el comercio y la fecha y te deja el movimiento listo para guardar.</li>' +
       '<li><strong>Pegar:</strong> copia el mensaje y toca <b>Desde SMS</b> en el inicio.</li>' +
-      '<li><strong>Automático (avanzado):</strong> con MacroDroid o Tasker, crea una regla «al recibir SMS de tu banco → abrir este enlace» y agrega al final el texto del mensaje codificado para URL:</li>' +
+      '<li><strong>Con un enlace:</strong> ' + (F.inbox ? 'para registrar sin abrir la app usa <b>Mensajes automáticos</b>, arriba. Como respaldo, ' : '') + 'MacroDroid o Tasker pueden abrir este enlace con el texto del mensaje al final, codificado para URL. Se abre el formulario para que lo revises:</li>' +
       '</ul><p><code data-auto-link>' + esc(link) + '</code></p>' +
       '<div class="btn-row"><button class="btn small" data-copy-link>' + ui.icon('file') + 'Copiar enlace</button></div>' +
-      '<p class="muted small">Android no permite que una app web cree widgets ni lea tus SMS por su cuenta: estos accesos son la forma segura de hacerlo. El texto solo se procesa en tu dispositivo.</p>', { icon: 'bolt' });
+      '<p class="muted small">Android no permite que una app web cree widgets ni lea tus SMS por su cuenta: estos accesos son la forma segura de hacerlo. Con estos accesos el mensaje se lee en tu dispositivo' + (F.inbox ? '; con <b>Mensajes automáticos</b> pasa primero por tu cuenta de Firebase' : '') + '.</p>', { icon: 'bolt' });
   }
 
   // ================================ MÁS ================================

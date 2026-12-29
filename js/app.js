@@ -175,7 +175,11 @@
   function openFromText(text) {
     const r = F.bankText && F.bankText.toPreset(St, text);
     if (!r) return false;
-    F.txForm.open({ type: r.preset.type, preset: r.preset });
+    const p = r.parsed, person = F.bankText.isPersonSend(p);
+    F.txForm.open({
+      type: r.preset.type, preset: r.preset, remember: F.rulesUI.offer(r.preset.description, person),
+      onSaved: (tx, o) => { if (o.remember && tx.type === r.preset.type) F.rulesUI.remember({ name: r.preset.description, type: tx.type, person, categoryId: tx.categoryId }); }
+    });
     ui.toast('Leído del mensaje: revisa los datos y guarda.', { timeout: 3500 });
     return true;
   }
@@ -186,7 +190,7 @@
     if (clip && openFromText(clip)) return;
     const m = ui.modal({
       title: 'Desde un mensaje del banco', size: 'small',
-      body: '<p class="form-intro">Copia el SMS o la notificación de tu banco o billetera (Bancolombia, Nequi, Davivienda…) y pégalo aquí. La app saca el valor, el comercio y la fecha. Nada sale de tu dispositivo.</p>' +
+      body: '<p class="form-intro">Copia el SMS o la notificación de tu banco o billetera (Bancolombia, Nequi, Davivienda…) y pégalo aquí. La app saca el valor, el comercio y la fecha. ' + (St.adapter.kind === 'firestore' ? 'El mensaje se lee en este dispositivo; al guardar, el movimiento se sube a tu cuenta.' : 'Nada sale de tu dispositivo.') + '</p>' +
         '<label class="field"><span class="lbl">Mensaje</span><textarea data-sms rows="5" placeholder="Bancolombia le informa Compra por $45.900,00 en EXITO…"></textarea></label><p class="field-error" data-sms-err hidden>No encontré un valor en ese texto. Revisa que incluya el monto.</p>',
       footer: '<button type="button" class="btn ghost" data-close>Cancelar</button><button type="button" class="btn primary" data-sms-go>Continuar</button>'
     });
@@ -242,9 +246,9 @@
         const user = await F.cloud.boot();
         if (!user) { F.account.showLogin(); return; }
         adapter = F.cloud.makeAdapter(S.STORES, {
-          onRemote: () => { St.init(St.adapter).catch(e => console.warn(e)); },
+          onRemote: () => St.init(St.adapter).catch(e => console.warn(e)),
           onError: (e) => { ui.toast(F.cloud.errorText(e), { type: 'error', timeout: 8000 }); },
-          onStatus: () => { if (F.account) F.account.updateStatus(); }
+          onStatus: () => { if (F.account) F.account.updateStatus(); if (F.inbox) F.inbox.pump(); }
         });
         await St.init(adapter);
         document.querySelector('.side-foot').innerHTML = ui.icon('lock', 'tiny') + 'Sincronizado con tu cuenta';
@@ -271,6 +275,16 @@
     } catch (e) { console.warn(e); }
     if (!St.isEmpty() && adapter.kind === 'indexeddb') adapter.requestPersistence();
     St.on(scheduleRender);
+    // Bandeja de mensajes del banco (MacroDroid → Firestore)
+    if (adapter.kind === 'firestore') {
+      F.inbox = new F.storage.Inbox({
+        fs: F.cloud.sdk, db: F.cloud.db, uid: F.cloud.user.uid, store: St, adapter,
+        onChange: () => F.inboxUI.refresh(), onSaved: F.inboxUI.notifySaved,
+        onError: (e) => { ui.toast(F.cloud.errorText(e), { type: 'error', timeout: 8000 }); }
+      });
+      F.inboxUI.init();
+      F.inbox.start();
+    }
     if (F.drive) {
       St.on((ev) => { if (!ev || ev.action !== 'init') F.drive.markDirty(); });
       F.drive.onChange(() => { updateBanners(); if (current.name === 'ajustes') scheduleRender(); });

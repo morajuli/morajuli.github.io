@@ -122,7 +122,7 @@
       '<div class="dash-top">' + hero(mc) + '<div class="dash-quick">' + vh.quickActions() + vh.frequentRow() + '</div></div>' +
       backupNudge() +
       '<div class="dash-grid">' +
-      '<div class="col">' + pendingBlock() + monthPulse(mc) + vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
+      '<div class="col">' + F.inboxUI.block() + pendingBlock() + monthPulse(mc) + vh.card('Últimos movimientos', vh.txList(recent), { action: '<a class="link" href="#/movimientos">Ver todos</a>' }) + '</div>' +
       '<div class="col">' + healthTips() + upcomingBlock() + goalsBlock() + '</div>' +
       '</div>' + balanceSheet() + '</div>';
     vh.bindFrequent(el);

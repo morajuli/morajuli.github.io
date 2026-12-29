@@ -34,9 +34,9 @@
     [/\b(n[oó]mina|salario|sueldo)\b/i, 'cat_salario', 'income'],
     [/\b(rendimientos?|intereses (?:ganados|ahorro|abonados))\b/i, 'cat_rendimientos', 'income'],
     [/\b(netflix|spotify|disney|hbo|max\.com|prime video|amazon prime|youtube|apple\.com|icloud|google (?:one|storage|play)|chatgpt|openai|deezer|crunchyroll|paramount|smart ?fit|bodytech)\b/i, 'cat_suscripciones'],
-    [/\b(rappi|ifood|didi food|domicilios|mcdonald|burger|kfc|frisby|crepes|el corral|juan valdez|starbucks|tostao|oma|restaurante|pizza|sushi)\b/i, 'cat_restaurantes'],
-    [/\b(exito|[eé]xito|carulla|jumbo|olimpica|ol[ií]mpica|d1|ara|isimo|makro|surtimax|mercado|supermercado|fruver|panader[ií]a|metro|euro supermercados|colsubsidio merc)\b/i, 'cat_alimentacion'],
-    [/\b(uber|didi|cabify|indriver|beat|transmilenio|tullave|tu llave|sitp|metro de medell|civica|peaje|terpel|primax|biomax|esso|texaco|mobil|gasolina|parqueadero|parking)\b/i, 'cat_transporte'],
+    [/\b(rappi|ifood|didi food|domicilios|mcdonald|burger|kfc|frisby|crepes|el corral|juan valdez|starbucks|tostao|oma|uber ?eats|restaurante|pizza|sushi)\b/i, 'cat_restaurantes'],
+    [/\b(exito|[eé]xito|carulla|jumbo|olimpica|ol[ií]mpica|d1|ara|isimo|makro|surtimax|mercado(?! ?(?:libre|pago))|supermercado|fruver|panader[ií]a|metro(?! de )|euro supermercados|colsubsidio merc)\b/i, 'cat_alimentacion'],
+    [/\b(uber|didi|cabify|indriver|beat|transmilenio|tullave|tu llave|sitp|metro de medell[ií]n|civica|peaje|terpel|primax|biomax|esso|texaco|mobil|gasolina|parqueadero|parking)\b/i, 'cat_transporte'],
     [/\b(epm|enel|codensa|vanti|gas natural|acueducto|eaab|emcali|air-?e|afinia|celsia|essa|aseo)\b/i, 'cat_servicios'],
     [/\b(claro|movistar|tigo|wom|etb|une|virgin mobile)\b/i, 'cat_comunicaciones'],
     [/\b(droguer[ií]a|farmacia|cruz verde|farmatodo|locatel|pasteur|colsanitas|sura|compensar|eps|cl[ií]nica|laboratorio|odontolog)\b/i, 'cat_salud'],
@@ -197,7 +197,8 @@
       }
       let categoryId = '';
       if (type === 'income' || type === 'expense') {
-        categoryId = F.bankText.guessCategory(txs, { description: r.description, type }) || ruleCategory(n, type) || (type === 'income' ? 'cat_otros_ing' : 'cat_otros');
+        const rule = F.categorize.findRule(St, type, r.description, false);
+        categoryId = (rule && rule.categoryId) || F.bankText.guessCategory(txs, { description: r.description, type }) || ruleCategory(n, type) || (type === 'income' ? 'cat_otros_ing' : 'cat_otros');
         if (!St.get('categories', categoryId)) categoryId = type === 'income' ? 'cat_otros_ing' : 'cat_otros';
       }
       const duplicate = existing.has(r.date + '|' + U.round2(r.amount));
