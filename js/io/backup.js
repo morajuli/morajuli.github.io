@@ -56,6 +56,7 @@
         if (seen.has(rec.id)) { invalid.push({ store: s, id: rec.id, reason: 'Id duplicado.' }); continue; }
         seen.add(rec.id);
         let v;
+        if (s === 'settings' && rec.kind === 'categoryRule') continue;     // se validan al final, cuando ya se conocen las categorías
         if (s === 'settings') v = { ok: rec.id === 'main' && (!rec.currency || !!U.CURRENCIES[rec.currency]), errors: { currency: 'Configuración inválida.' } };
         else if (s === 'categories') v = S.validateCategory(rec, clean.categories);
         else if (s === 'budgets') v = S.validateBudget(rec, ctx, clean.budgets);
@@ -65,6 +66,11 @@
         clean[s].push(rec);
         ids[s].set(rec.id, rec);
       }
+    }
+    for (const rec of raw.settings || []) {
+      if (!rec || rec.kind !== 'categoryRule' || clean.settings.some(r => r.id === rec.id)) continue;
+      const v = S.validateCategoryRule(rec, ctx);
+      if (v.ok) clean.settings.push(rec); else invalid.push({ store: 'settings', id: String(rec.id), reason: Object.values(v.errors)[0] });
     }
     const counts = {};
     for (const s of S.STORES) counts[s] = clean[s].length;

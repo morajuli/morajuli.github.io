@@ -180,6 +180,12 @@
           ops.push({ store: 'transactions', put: this.all('transactions').filter(t => t.categoryId === id).map(t => Object.assign({}, t, { categoryId: rep.id, subcategory: '' })) });
           ops.push({ store: 'recurring', put: this.all('recurring').filter(r => r.categoryId === id).map(r => Object.assign({}, r, { categoryId: rep.id, subcategory: '' })) });
         }
+        const rules = this.all('settings').filter(r => r.kind === 'categoryRule' && r.categoryId === id);
+        if (rules.length) {
+          const rep = this.get('categories', opts.replacementCategoryId), now = new Date().toISOString();
+          const keep = rep && rep.kind === rec.kind && rep.id !== id && rep.id !== S.FALLBACK_EXPENSE_CATEGORY && rep.id !== S.FALLBACK_INCOME_CATEGORY;
+          ops.push(keep ? { store: 'settings', put: rules.map(r => Object.assign({}, r, { categoryId: rep.id, updatedAt: now })) } : { store: 'settings', del: rules.map(r => r.id) });
+        }
         if (u.budgets) ops.push({ store: 'budgets', del: this.all('budgets').filter(b => b.categoryId === id).map(b => b.id) });
       }
       if ((store === 'investments' || store === 'debts') && (u.transactions || u.recurring)) {
@@ -201,6 +207,13 @@
       await this.adapter.bulkDelete(store, ids);
       this._removeCache(store, ids);
       this.emit({ store, action: 'bulk-delete' });
+    },
+
+    /** Aplica varias escrituras ya validadas en un solo lote: [{ store, put, del }]. */
+    async applyOps(ops) {
+      await this.adapter.batch(ops);
+      this._applyOps(ops);
+      this.emit({ store: ops.length === 1 ? ops[0].store : '*', action: 'bulk' });
     },
 
     _applyOps(ops) {
@@ -233,8 +246,8 @@
       const ops = [];
       const counts = {};
       for (const s of S.STORES) {
-        if (s === 'settings') continue;
-        const incoming = (data[s] || []).filter(r => r && r.id && !this.index[s].has(r.id));
+        // De la configuración solo se agregan las reglas de categorías; 'main' se conserva.
+        const incoming = (data[s] || []).filter(r => r && r.id && !this.index[s].has(r.id) && (s !== 'settings' || r.kind === 'categoryRule'));
         counts[s] = incoming.length;
         if (incoming.length) ops.push({ store: s, put: incoming });
       }

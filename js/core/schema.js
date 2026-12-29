@@ -313,6 +313,19 @@
     return result(e);
   }
 
+  /** Regla "usar siempre esta categoría con este comercio" (ver io/categorize.js). */
+  function validateCategoryRule(r, ctx) {
+    const e = {};
+    checkText(e, 'name', r.name, 'El nombre', 100, true);
+    if (r.type !== 'income' && r.type !== 'expense') e.type = 'Tipo inválido.';
+    if (typeof r.key !== 'string' || r.key.length < 2 || r.id !== 'rule:' + r.type + ':' + r.key) e.name = e.name || 'Escribe al menos 2 letras o números.';
+    const c = ctx && r.categoryId ? ctx.category(r.categoryId) : null;
+    if (!r.categoryId || (ctx && !c)) e.categoryId = 'Elige una categoría.';
+    else if (c && c.kind !== r.type) e.categoryId = 'La categoría no corresponde al tipo.';
+    else if (r.categoryId === FALLBACK_EXPENSE_CATEGORY || r.categoryId === FALLBACK_INCOME_CATEGORY) e.categoryId = '«Otros» no se puede asignar siempre: elige otra categoría.';
+    return result(e);
+  }
+
   const VALIDATORS = {
     accounts: validateAccount, categories: validateCategory, transactions: validateTransaction,
     recurring: validateRecurring, budgets: validateBudget, goals: validateGoal,
@@ -324,6 +337,6 @@
     FREQUENCIES, INVESTMENT_TYPES, DEBT_KINDS, GOAL_KINDS, ASSET_KINDS, DEFAULT_CATEGORIES, EXPENSE_GROUPS,
     FALLBACK_EXPENSE_CATEGORY, FALLBACK_INCOME_CATEGORY, INTEREST_CATEGORY, DEFAULT_SETTINGS,
     validateTransaction, validateAccount, validateCategory, validateRecurring, validateBudget, validateGoal,
-    validateInvestment, validateDebt, validateAsset, VALIDATORS
+    validateInvestment, validateDebt, validateAsset, validateCategoryRule, VALIDATORS
   };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));

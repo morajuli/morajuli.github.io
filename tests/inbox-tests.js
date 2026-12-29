@@ -102,7 +102,7 @@ async function seed(store) {
   // ---- Por revisar ----
   const rev = [
     ['Nequi: Pagaste $25.000 en COMERCIO NUEVO.', 'sin categoría conocida', false],
-    ['Nequi: Pagaste $25.000 en VARIADO.', 'categoría que no es constante', true],
+    ['Nequi: Pagaste $25.000 en VARIADO.', 'categoría que no es constante', false],
     ['Bancolombia le informa Compra por $45.900,00 en EXITO T.Cred *1234', 'compra a crédito', true],
     ['Bancolombia le informa Retiro por $300.000,00 en CAJERO cta *5678', 'retiro', true],
     ['Pagaste $200.000 a tu tarjeta de credito Visa desde Nequi', 'pago de tarjeta', false],

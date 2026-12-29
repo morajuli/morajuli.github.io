@@ -55,7 +55,7 @@
   }
   function after(text, words) {
     for (const w of words) {
-      const m = text.match(new RegExp('\\b' + w + '\\s+(.+?)' + STOP, 'i'));
+      const m = text.match(new RegExp('\\b' + w + '\\s+(?!(?:tu|su|tus|sus)\\b)(.+?)' + STOP, 'i'));
       if (m) { const n = cleanName(m[1]); if (n) return n; }
     }
     return '';
@@ -110,20 +110,30 @@
     return best;
   }
 
-  /** Categoría usada antes con una descripción parecida (aprende de tu historial). */
+  /** Categoría usada antes con una descripción parecida (aprende de tu historial, menos de "Otros"). Solo para extractos. */
   function guessCategory(transactions, p) {
     if (!p || !p.description || p.type === 'transfer') return '';
     const key = U.normalizeText(p.description).replace(/^envio a /, '').split(' ').filter(w => w.length > 2).slice(0, 2).join(' ');
     if (!key) return '';
     let found = null;
     for (const t of transactions) {
-      if (t.type !== p.type || !t.categoryId || !t.description) continue;
+      if (t.type !== p.type || !t.categoryId || !t.description || F.categorize.isOther(t.categoryId)) continue;
       if (U.normalizeText(t.description).includes(key) && (!found || t.date > found.date)) found = t;
     }
     return found ? found.categoryId : '';
   }
 
   const BRANDS = /^(visa|mastercard|master|amex)$/;
+  /**
+   * ¿El dinero va a una persona? Todo envío o transferencia, y también "pagaste $X a FULANO":
+   * no hay cómo distinguirlo de una persona, salvo que sea un comercio conocido (RULES).
+   */
+  function isPersonSend(p) {
+    if (p.type !== 'expense') return false;
+    if (/\b(envi(o|os|aste|ado|ada)|transf\w*|traslad\w*|consign\w*|giro|giraste)\b/.test(p.words)) return true;
+    return !after(p.raw, ['en']) && !!after(p.raw, ['a']) && !F.statement.ruleCategory(U.normalizeText(p.description), 'expense');
+  }
+
   /** Preset para el formulario de movimiento. `source` (quién envía) ayuda a sugerir la cuenta. */
   function toPreset(St, raw, source) {
     const p = parse(raw);
@@ -143,9 +153,9 @@
       if (cards.length === 1 && !debts.length) { preset.type = 'transfer'; preset.toAccountId = cards[0].id; }
       else if (debts.length === 1 && !cards.length) { preset.type = 'debt_payment'; preset.debtId = debts[0].id; }
     } else if (acc) preset.accountId = acc.id;
-    const cat = guessCategory(St.all('transactions'), p);
-    if (cat) preset.categoryId = cat;
-    return { preset, parsed: p };
+    const category = F.categorize.resolve(St, { description: preset.description, type: preset.type, person: isPersonSend(p) });
+    if (category.suggestion) preset.categoryId = category.suggestion;
+    return { preset, parsed: p, category };
   }
 
   // ================= Privacidad =================
@@ -204,23 +214,6 @@
     return { account };
   }
 
-  /** Categoría que SIEMPRE has usado con ese comercio; '' si no hay historial o no es constante. */
-  function knownCategory(St, p) {
-    const clean = s => wordsOf(s).join(' ').replace(/^envio a /, '');
-    const key = clean(p.description);
-    if (key.length < 3) return '';
-    const starts = (a, b) => a === b || a.startsWith(b + ' ');
-    const cats = new Set();
-    for (const t of St.all('transactions')) {
-      if (t.type !== p.type || !t.categoryId || !t.description) continue;
-      const d = clean(t.description);
-      if (d.length >= 3 && (starts(d, key) || starts(key, d))) cats.add(t.categoryId);
-    }
-    if (cats.size !== 1) return '';
-    const c = St.get('categories', [...cats][0]);
-    return c && !c.archived ? c.id : '';
-  }
-
   /** Fecha del movimiento: la del texto o, si no trae, la de recepción. `doubt` si no son cercanas. */
   function resolveDate(text, received) {
     const full = /\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b|\b\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}\b/.test(text);
@@ -238,7 +231,8 @@
 
   /**
    * Decide qué hacer con un mensaje. msg: { text, source, receivedAt (ms) }
-   * → { action: 'ignore' | 'save' | 'review', reason, preset, tx (listo para guardar, o null) }
+   * → { action: 'ignore' | 'save' | 'review', reason, preset, tx (listo para guardar, o null),
+   *     merchant, person, unclear (falta elegir la categoría), txWith(categoryId) }
    * Ante cualquier duda, 'review': es mejor preguntar que registrar mal.
    */
   function classify(St, msg) {
@@ -262,15 +256,19 @@
     preset.date = when.date;
     const id = identifyAccount(St.all('accounts'), text, source);
     /** Movimiento listo, o null si a la sugerencia le falta algo o la cuenta no es segura. */
-    const ready = () => {
+    const ready = categoryId => {
       if (!id.account || preset.accountId !== id.account.id || id.account.currency !== U.getBaseCurrency()) return null;
-      const cat = St.get('categories', preset.categoryId), plain = preset.type === 'income' || preset.type === 'expense';
-      const t = { type: preset.type, amount: preset.amount, date: preset.date, accountId: preset.accountId, toAccountId: preset.toAccountId || null, categoryId: plain ? preset.categoryId || null : null,
+      const cat = St.get('categories', categoryId), plain = preset.type === 'income' || preset.type === 'expense';
+      const t = { type: preset.type, amount: preset.amount, date: preset.date, accountId: preset.accountId, toAccountId: preset.toAccountId || null, categoryId: plain ? categoryId || null : null,
         subcategory: '', description: preset.description || '', paymentMethod: '', tags: [], notes: '', person: 'personal', nature: preset.type === 'expense' ? (cat && cat.nature) || 'variable' : undefined, recurring: false, recurringId: null };
       return St.validate('transactions', t).ok ? t : null;
     };
     // sure = el valor y el tipo son claros: se puede ofrecer "Guardar" sin abrir el formulario.
-    const review = (reason, sure) => ({ action: 'review', reason, preset, tx: sure ? ready() : null });
+    const choice = r ? r.category : { categoryId: '', suggestion: '' };
+    const plain = preset.type === 'income' || preset.type === 'expense';
+    const info = { merchant: (plain && preset.description) || '', person: !!r && isPersonSend(r.parsed), unclear: plain && !choice.categoryId };
+    // Una sugerencia no basta para guardar: la categoría la confirma la persona.
+    const review = (reason, sure) => Object.assign({ action: 'review', reason, preset, tx: sure ? ready(choice.categoryId) : null, txWith: c => (sure ? ready(c) : null) }, info);
     if (!r) return review('No encontré un valor.');
     const p = r.parsed;
     if (mixed || CODE.test(n) || PREAPPROVED.test(n) || PROMO.test(n) || BILL.test(n)) return review('Mezcla un movimiento con otra información.');
@@ -290,13 +288,11 @@
     if (id.account.currency !== U.getBaseCurrency()) return review('La cuenta está en otra moneda.');
     if (when.doubt) return review('La fecha del mensaje no es clara.');
     if (St.all('transactions').some(t => t.date === preset.date && t.amount === preset.amount && (t.accountId === id.account.id || t.toAccountId === id.account.id))) return review('Ya hay un movimiento igual ese día. Puede ser repetido.', true);
-    const categoryId = knownCategory(St, p);
-    if (!categoryId) return review('No sé qué categoría usar.', true);
-    preset.categoryId = categoryId;
-    const tx = ready();
+    if (!choice.categoryId) return review(choice.reason, true);
+    const tx = ready(choice.categoryId);
     if (!tx) return review('Falta algún dato.');
-    return { action: 'save', reason: '', preset, tx };
+    return Object.assign({ action: 'save', reason: '', preset, tx, txWith: ready }, info);
   }
 
-  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset, classify, maskNumbers, colombiaDate, identifyAccount };
+  F.bankText = { parse, parseSmsAmount, matchAccount, guessCategory, toPreset, classify, maskNumbers, colombiaDate, identifyAccount, isPersonSend };
 })(typeof window !== 'undefined' ? (window.FIN = window.FIN || {}) : (globalThis.FIN = globalThis.FIN || {}));
